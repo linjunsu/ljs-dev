@@ -1,0 +1,25 @@
+#!/bin/sh
+# 只给使用本人身份的个人项目启用。
+set -eu
+name=$(git config --get user.name) || { echo "请先配置 Git user.name。" >&2; exit 1; }
+email=$(git config --get user.email) || { echo "请先配置 Git user.email。" >&2; exit 1; }
+for field in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+    case "$(git var "$field")" in
+        "$name <$email> "*) ;;
+        *) echo "请核对 $field，提交身份与当前 Git 配置不一致。" >&2; exit 1 ;;
+    esac
+done
+
+branch=$(git branch --show-current)
+if printf '%s\n' "$branch" | grep -Eiq 'codex|claude'; then
+    echo "请使用描述工作内容的分支名。" >&2
+    exit 1
+fi
+if ! git diff --cached --quiet -- ':(glob)**/CLAUDE.md'; then
+    echo "个人 CLAUDE.md 在暂存区里，请先检查。" >&2
+    exit 1
+fi
+if grep -Eiq '^[[:space:]]*(co-authored-by:.*(claude|codex|anthropic|openai|copilot|gemini)|([^[:alnum:]]+[[:space:]]*)?generated (by|with) .*(claude|codex|copilot|gemini|openai))' "$1"; then
+    echo "提交消息里有 AI 署名，请移除后再提交。" >&2
+    exit 1
+fi

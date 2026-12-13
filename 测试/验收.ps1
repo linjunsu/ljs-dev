@@ -1,0 +1,147 @@
+#requires -Version 7.3
+param([string]$EslintCli)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+if ($EslintCli) { $EslintCli = (Resolve-Path -LiteralPath $EslintCli).Path }
+$repo = Split-Path -Parent $PSScriptRoot
+$lab = [IO.Directory]::CreateTempSubdirectory('ljs-dev-').FullName
+$install = Join-Path $repo 'install.ps1'
+
+function Test-GitCase([string]$Name, [string[]]$Options, [string]$ExpectedError = '') {
+    $output = git -c user.name=Example -c user.email=dev@example.invalid -c core.hooksPath=.git/hooks @Options 2>&1
+    $code = $LASTEXITCODE
+    if ($ExpectedError) {
+        if ($code -eq 0 -or ($output -join ' ') -notmatch $ExpectedError) { throw "$Name  $output" }
+    } elseif ($code -ne 0) { throw "$Name  $output" }
+    Write-Host "通过  $Name"
+}
+
+try {
+    if ($EslintCli) {
+        Copy-Item -LiteralPath "$repo/工程约束/示例/eslint.config.mjs" -Destination $lab
+        Push-Location -LiteralPath $lab
+        try {
+            foreach ($case in @(
+                @('src/ui/orders.js', '@app/db', 1),
+                @('src/ui/orders.js', '@app/db/customers', 1),
+                @('src/ui/orders.js', '@app/api', 0),
+                @('src/server/orders.js', '@app/db', 0)
+            )) {
+                $file, $module, $expected = $case
+                $report = "import { customers } from '$module';" |
+                    node $EslintCli --stdin --stdin-filename $file --format json
+                $code = $LASTEXITCODE
+                if ($code -ne $expected) { throw "$file 引入 $module 的结果异常 $report" }
+                $result = $report | ConvertFrom-Json
+                if ($expected -and $result.messages[0].ruleId -ne 'no-restricted-imports') {
+                    throw "未命中模块边界规则 $report"
+                }
+                Write-Host "通过  写入前检查 $file 引入 $module，违规数 $($result.errorCount)"
+            }
+        } finally { Pop-Location }
+    }
+
+    $profileDir = Join-Path $lab '新电脑'
+    $entries = '.claude/CLAUDE.md','.codex/AGENTS.md','.gemini/AGENTS.md','.dsh/AGENTS.md'
+    $plan = & $install -Destination $profileDir -Check
+    if (!$plan -or (Test-Path -LiteralPath $profileDir)) { throw '只读检查不应创建目录' }
+    & $install -Destination $profileDir
+    $workflow = [IO.File]::ReadAllText("$repo/工程约束/开发规范.md").Trim()
+    $prefs = [IO.File]::ReadAllText("$repo/个人偏好.md").Trim()
+    foreach ($entry in $entries) {
+        $actual = [IO.File]::ReadAllText("$profileDir/$entry")
+        if (!$actual.Contains($workflow) -or !$actual.Contains($prefs)) { throw "全局正文不完整 $entry" }
+    }
+    foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
+        foreach ($skill in Get-ChildItem -LiteralPath "$repo/skills" -Directory) {
+            $copy = "$profileDir/$folder/$($skill.Name)/SKILL.md"
+            if ([IO.File]::ReadAllText($copy) -cne [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")) {
+                throw "技能内容不一致 $copy"
+            }
+        }
+    }
+    foreach ($guide in Get-ChildItem -LiteralPath "$repo/手册" -Filter '*.md') {
+        if ([IO.File]::ReadAllText("$profileDir/.ljs-dev/手册/$($guide.Name)") -cne [IO.File]::ReadAllText($guide.FullName)) {
+            throw "手册不一致 $guide"
+        }
+    }
+    if (& $install -Destination $profileDir -Check) { throw '重复接入发生变动' }
+    Write-Host '通过  四个入口、三个技能目录、手册和重复安装'
+
+    $existing = Join-Path $lab '已有配置'
+    $original = "原有指令`r`n保留这行"
+    foreach ($entry in $entries) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$existing/$entry"))
+        [IO.File]::WriteAllText("$existing/$entry", $original, [Text.Encoding]::UTF8)
+    }
+    & $install -Destination $existing
+    $file = "$existing/.claude/CLAUDE.md"
+    [IO.File]::AppendAllText($file, "`r`n后来补充的内容")
+    if (& $install -Destination $existing -Check) { throw '原文变化不应引起重复追加' }
+    $edited = "$existing/.agents/skills/ljs-perf/SKILL.md"
+    $before = [IO.File]::ReadAllText($edited)
+    [IO.File]::AppendAllText($edited, '手动改过')
+    try {
+        & $install -Destination $existing -Remove
+        throw '应保护手动改过的技能'
+    } catch {
+        if ($_.Exception.Message -notlike '以下文件有独立改动*') { throw }
+    }
+    if (![IO.File]::ReadAllText($file).Contains($workflow)) { throw '碰到冲突时发生部分撤回' }
+    [IO.File]::WriteAllText($edited, $before)
+    & $install -Destination $existing -Remove
+    foreach ($entry in $entries) {
+        $wanted = $original
+        if ($entry -eq '.claude/CLAUDE.md') { $wanted += "`r`n后来补充的内容" }
+        $restored = [IO.File]::ReadAllText("$existing/$entry")
+        if ($restored -cne $wanted -or [IO.File]::ReadAllBytes("$existing/$entry")[0] -ne 239) {
+            throw "原有内容或编码发生变化 $entry"
+        }
+    }
+    if (Test-Path -LiteralPath $edited) { throw '撤回后有技能残留' }
+    Write-Host '通过  冲突不覆盖，撤回保留个人改动和编码'
+
+    $collision = Join-Path $lab '同名文件'
+    [void][IO.Directory]::CreateDirectory("$collision/.agents/skills/ljs-perf")
+    [IO.File]::WriteAllText("$collision/.agents/skills/ljs-perf/SKILL.md", 'private')
+    try {
+        & $install -Destination $collision
+        throw '未识别同名个人技能'
+    } catch {
+        if ($_.Exception.Message -notlike '以下文件有独立改动*') { throw }
+    }
+    if (Test-Path -LiteralPath "$collision/.claude") { throw '冲突后不应写入' }
+    Write-Host '通过  安装前识别同名文件'
+
+    $project = Join-Path $lab 'demo'
+    git init -q --initial-branch=feature/demo $project
+    if ($LASTEXITCODE) { throw '临时仓库初始化失败' }
+    Push-Location -LiteralPath $project
+    try {
+        Copy-Item -LiteralPath "$repo/工程约束/commit-msg","$repo/工程约束/pre-push" -Destination '.git/hooks'
+        if (!$IsWindows) { chmod +x .git/hooks/commit-msg .git/hooks/pre-push }
+        $msg = 'message.txt'
+        Set-Content -LiteralPath $msg -Value '修正合计时漏掉最后一行的问题'
+        $commit = @('hook','run','commit-msg','--',$msg)
+        Test-GitCase '正常提交说明放行' $commit
+        Test-GitCase '错误身份被拦截' (@('-c','author.email=wrong@example.invalid') + $commit) '请核对'
+        Add-Content -LiteralPath $msg -Value ('Co-Authored-By: ' + 'Claude <test@example.invalid>')
+        Test-GitCase '附加 AI 署名被拦截' $commit 'AI 署名'
+
+        # 实际运行项目的 verify 命令，先复现漏行，再验证修好。
+        Set-Content -LiteralPath 'package.json' -Value '{"private":true,"scripts":{"verify":"node --test total.test.cjs"}}'
+        Set-Content -LiteralPath 'total.test.cjs' -Value "require('node:assert/strict').equal(require('./total.cjs')([2,3]),5,'missing_last_row')"
+        Set-Content -LiteralPath 'total.cjs' -Value 'module.exports = rows => rows.slice(0,-1).reduce((a,b) => a+b,0)'
+        $push = @('hook','run','pre-push')
+        Test-GitCase '项目验收失败时拦截' $push 'missing_last_row'
+        Set-Content -LiteralPath 'total.cjs' -Value 'module.exports = rows => rows.reduce((a,b) => a+b,0)'
+        Test-GitCase '同一用例修复后放行' $push
+    } finally { Pop-Location }
+} finally {
+    $path = [IO.Path]::GetFullPath($lab)
+    $tmp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+    if ([IO.Path]::GetDirectoryName($path) -eq $tmp -and [IO.Path]::GetFileName($path) -like 'ljs-dev-*') {
+        Remove-Item -LiteralPath $path -Recurse -Force
+    }
+}

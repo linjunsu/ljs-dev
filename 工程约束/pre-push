@@ -1,0 +1,3 @@
+#!/bin/sh
+# 仅供已有 npm run verify 的项目选用，检查内容由该项目决定。
+exec npm run verify </dev/null

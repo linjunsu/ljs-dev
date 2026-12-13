@@ -1,0 +1,15 @@
+/本机/
+*.local.*
+.env
+.env.*
+*.key
+*.log
+*.zip
+/.ljs-dev/
+/.claude/
+/.codex/
+/.agents/
+/.dsh/
+/.gemini/
+/AGENTS.md
+/CLAUDE.md
