@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同时开工，省的是谁的时间？ · 并行计算图解</title>
+<style>
+:root {
+  --bg: #f3f6fa;
+  --surface: #fff;
+  --surface-sub: #edf2f8;
+  --ink: #192a43;
+  --ink-2: #42546c;
+  --ink-3: #596b82;
+  --line: #dce5f0;
+  --line-strong: #bfcedf;
+  --accent: #315fb2;
+  --number: "Bahnschrift", "Aptos", "Segoe UI", system-ui, sans-serif;
+  --gap: clamp(18px, 1.75vw, 28px);
+  --radius: 22px;
+  --shadow: 0 2px 4px rgb(33 56 92 / 3%), 0 14px 38px rgb(33 56 92 / 7%);
+  --sans: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 17px/1.72 var(--sans);
+  background: var(--bg);
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 68% 82% at 0% 0%, rgb(167 196 249 / 45%), transparent 76%),
+    radial-gradient(ellipse 55% 74% at 100% 12%, rgb(180 226 235 / 40%), transparent 74%),
+    radial-gradient(ellipse 60% 54% at 63% 108%, rgb(193 206 243 / 32%), transparent 80%);
+}
+h1, h2, p, figure, dl, dd { margin: 0; }
+h1, h2 { line-height: 1.28; text-wrap: balance; }
+h1 { font-size: clamp(34px, 3.72vw, 60px); letter-spacing: -.038em; }
+h2 { font-size: clamp(23px, 2vw, 31px); letter-spacing: -.02em; }
+p { color: var(--ink-2); }
+.container { max-width: 1600px; margin: auto; padding-inline: 24px; display: grid; gap: var(--gap); padding-block: clamp(22px, 2.6vw, 42px) 48px; }
+.paper {
+  min-width: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border-radius: var(--radius);
+}
+.opening {
+  display: grid;
+  grid-template-columns: 40fr 60fr;
+  grid-template-rows: 1fr auto;
+  align-items: end;
+  column-gap: 2.3%;
+  padding: 15px 15px 15px clamp(30px, 4.1vw, 66px);
+  border-radius: 30px;
+}
+.intro { padding-top: clamp(18px, 2vw, 32px); }
+.subject {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: clamp(12px, 1.4vw, 22px);
+}
+.subject svg { width: 34px; }
+h1 em { font-style: normal; color: var(--accent); position: relative; white-space: nowrap; }
+h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
+.intro p { margin-top: clamp(16px, 1.5vw, 24px); max-width: 26em; font-size: 18px; text-wrap: pretty; }
+.shop {
+  min-width: 0;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: stretch;
+  display: grid;
+  align-items: center;
+  background: linear-gradient(134deg, #f3f8ff, #e7f0ff 59%, #e3f1fc);
+  border-radius: 19px;
+  overflow: hidden;
+}
+.shop > svg { width: 100%; display: block; overflow: visible; }
+.appliance .standby { display: none; }
+.appliance.idle .running { display: none; }
+.appliance.idle .standby { display: inline; }
+.appliance.idle { filter: saturate(.32); }
+.control { padding-block: clamp(22px, 1.95vw, 32px) clamp(18px, 2.2vw, 36px); }
+.choice { display: flex; align-items: center; gap: 14px; }
+.prompt { font-size: 16px; font-weight: 600; }
+.switch { display: inline-flex; align-items: center; gap: 3px; padding: 4px; border-radius: 15px; background: var(--surface-sub); }
+.switch label { position: relative; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.switch span {
+  display: block;
+  min-width: clamp(66px, 5.3vw, 84px);
+  padding: 6px 10px;
+  border-radius: 11px;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 17px;
+  font-weight: 600;
+}
+.switch label:hover span { color: var(--accent); background: #ffffffaa; }
+.switch input:checked + span { background: var(--accent); color: white; box-shadow: 0 2px 5px #2748832b; }
+.switch input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 3px; }
+.totals { display: flex; align-items: center; margin-top: clamp(19px, 1.7vw, 28px); gap: clamp(24px, 3.5vw, 56px); }
+.totals > div + div { border-left: 1px solid var(--line); padding-left: clamp(24px, 3.5vw, 56px); }
+.totals dt { font-size: 16px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
+.totals dt svg { width: 21px; }
+.totals dd { font-size: 18px; display: flex; align-items: baseline; gap: 7px; font-weight: 600; line-height: 1.12; margin-top: 6px; }
+.totals dd span { font: 600 clamp(42px, 3.45vw, 56px)/1 var(--number); font-variant-numeric: tabular-nums; }
+.totals > div:first-child dd { color: var(--accent); }
+.math {
+  display: grid;
+  grid-template-columns: minmax(0, 1.72fr) minmax(355px, 1fr);
+  gap: var(--gap);
+  align-items: stretch;
+}
+.plan { display: flex; flex-direction: column; padding: clamp(24px, 2.5vw, 40px); }
+.plan p { margin-top: 8px; }
+.schedule {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  min-height: 158px;
+  flex-grow: 1;
+  margin-top: 23px;
+  padding-right: 10px;
+}
+.ruler {
+  grid-column: 2;
+  height: 30px;
+  position: relative;
+  color: var(--ink-3);
+  font: 500 16px/1.45 var(--number);
+}
+.ruler span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.ruler span:nth-child(2) { left: calc(100% / 3); }
+.ruler span:nth-child(3) { left: calc(200% / 3); }
+.ruler span:last-child { right: -8px; transform: none; }
+.ruler small { font-size: 14px; font-family: var(--sans); }
+.ruler .end { color: var(--accent); font-weight: 700; }
+.row-label { font-size: 16px; font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.row-label svg { width: 21px; color: #5876a5; }
+.lanes {
+  grid-area: 2 / 2 / 5;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  position: relative;
+  align-self: stretch;
+  isolation: isolate;
+}
+.lane {
+  grid-column: 1 / -1; align-self: center;
+  height: 80%; background: #f2f5fa; border-radius: 9px;
+  z-index: -1;
+}
+.guide { position: absolute; inset-block: 0; border-left: 1px dashed var(--line-strong); }
+.guide:nth-child(4) { left: calc(100% / 3); }
+.guide:nth-child(5) { left: calc(200% / 3); }
+.guide:nth-child(6) { right: 0; }
+.finish {
+  position: absolute; top: -1px; bottom: -2px;
+  border-left: 2px dashed var(--accent);
+  left: calc(100% / 3);
+  z-index: 1;
+}
+.finish::before {
+  content: ""; position: absolute; left: -5px; top: -3px;
+  width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+}
+.load {
+  grid-column: 1;
+  margin: 0 3px;
+  background: #d7e7ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9px;
+  align-self: center;
+  height: 80%;
+  min-height: 37px;
+  border: 1px solid #b7cff1;
+  color: #254f94;
+  font-size: 15px;
+  font-weight: 600;
+}
+.load svg { width: 29px; height: 28px; }
+.load:nth-of-type(2) { background: #e4eeff; }
+.load:nth-of-type(3) { background: #c6ddff; }
+.ticket {
+  position: relative;
+  filter: drop-shadow(0 12px 16px rgb(41 63 102 / 7%)) drop-shadow(0 2px 1px rgb(41 63 102 / 4%));
+  padding: 6px 0;
+  display: flex;
+}
+.paper-slip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: clamp(21px, 2.1vw, 33px) clamp(25px, 2.5vw, 40px);
+  background: var(--surface);
+  border-radius: 5px;
+}
+.paper-slip::before, .paper-slip::after {
+  content: "";
+  position: absolute; left: 2px; right: 2px;
+  height: 8px;
+  background: radial-gradient(ellipse 8px 7px at 50% 100%, white 94%, transparent 100%) 0 0/16px 8px repeat space;
+}
+.paper-slip::before { top: -7px; }
+.paper-slip::after { bottom: -7px; transform: rotate(180deg); }
+.paper-slip h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: clamp(21px, 1.65vw, 26px);
+  padding-bottom: 18px;
+  border-bottom: 2px dashed var(--line);
+}
+.paper-slip h2 svg { width: 28px; color: var(--accent); }
+.usage { flex-grow: 1; display: grid; align-content: space-evenly; gap: 6px; padding-block: 15px; }
+.usage div { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.usage dd:nth-child(2) { text-align: center; font-size: 16px; color: var(--ink-3); }
+.usage dd:last-child { text-align: right; min-width: 4.3em; font-weight: 600; }
+.sum {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding-top: 16px; border-top: 2px dashed var(--line-strong);
+  font-size: 18px; font-weight: 600;
+}
+.sum strong { display: inline-flex; align-items: baseline; line-height: 1; gap: 6px; color: var(--accent); }
+.sum strong span { font: 600 36px/1 var(--number); }
+@media (max-width: 1020px) {
+  .math { grid-template-columns: minmax(0, 1.5fr) minmax(306px, 1fr); }
+  .schedule { grid-template-columns: 55px 1fr; column-gap: 7px; }
+  .row-label svg { display: none; }
+  .usage dd:nth-child(2) { font-size: 15px; }
+  .load { gap: 4px; }
+}
+@media (max-width: 800px) {
+  .math { grid-template-columns: minmax(0, 1fr); }
+  .plan { padding: 24px 20px; }
+  .paper-slip { padding: 18px 24px 22px; }
+  .paper-slip h2 { padding-bottom: 12px; }
+  .usage { gap: 8px; }
+  .sum { padding-top: 12px; }
+}
+@media (max-width: 560px) {
+  .schedule { gap: 0 4px; margin-top: 18px; padding-right: 5px; grid-template-columns: 50px 1fr; min-height: 180px; }
+  .row-label { font-size: 15px; }
+  .load { flex-direction: column; gap: 0; font-size: 14px; height: 88%; line-height: 1.3; border-radius: 7px; }
+  .load svg { height: 22px; width: 22px; }
+  .ruler span:last-child { right: -5px; }
+  .usage div { gap: 5px; }
+}
+
+.transfer { margin-block: clamp(6px, 1.2vw, 18px) 10px; }
+.transfer > h2 { margin-left: 3px; }
+.transfer > p { margin: 8px 3px 21px; }
+.cases {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.cases figure { padding: clamp(22px, 2vw, 32px) clamp(24px, 2.6vw, 42px); }
+.cases svg { display: block; width: 100%; max-height: 224px; margin: 0 auto 16px; }
+.cases h3 { margin: 0; line-height: 1.45; font-size: clamp(20px, 1.56vw, 25px); }
+.cases p { margin-top: 7px; }
+.cases h3 span { color: var(--accent); white-space: nowrap; }
+.cases figure:last-child h3 span { color: var(--ink); }
+@media (max-width: 800px) {
+  .cases { grid-template-columns: minmax(0, 1fr); }
+  .cases figure { padding: 18px 20px 22px; }
+  .transfer > h2 { font-size: clamp(21px, 5.8vw, 27px); }
+  .transfer > p { margin-bottom: 16px; }
+  .cases h3 { font-size: 19px; }
+}
+
+@media (max-width:1050px) {
+  .opening { grid-template-columns: 43fr 57fr; padding-left: 26px; }
+  .intro p { font-size: 17px; }
+  .choice { gap: 6px; }
+  .switch span { min-width: 58px; }
+}
+@media (max-width:860px) {
+  .container { padding: 16px 14px 36px; }
+  .opening { grid-template-columns: 100%; grid-template-rows: auto; gap: 18px; padding: 22px 20px; border-radius: 22px; }
+  .intro { padding: 0; }
+  h1 { font-size: clamp(31px, 6.3vw, 42px); }
+  .intro p { max-width: 33em; }
+  .shop { grid-area: auto; margin-inline: -8px; border-radius: 15px; }
+  .control { padding: 0; }
+  .choice { gap: 10px; justify-content: space-between; max-width: 420px; }
+  .switch span { min-width: clamp(56px, 15vw, 82px); }
+  .totals { gap: 0; max-width: 420px; margin-top: 18px; }
+  .totals > div { flex-basis: 50%; text-align: left; padding-left: 2px; }
+  .totals > div + div { padding-left: 9%; }
+}
+@media (min-width: 650px) and (max-width: 860px) {
+  .opening { grid-template-columns: 1fr 1fr; padding: 26px 28px 20px; align-items: center; }
+  .shop { grid-column: 1 / -1; grid-row: 2; }
+  .control { grid-column: 2; grid-row: 1; }
+  .switch span { min-width: clamp(58px, 8vw, 68px); }
+  h1 { font-size: clamp(32px, 5vw, 41px); }
+  .totals { margin-top: 25px; }
+}
+@media (max-width:365px) {
+  .opening { padding: 18px 15px; }
+  .choice { gap: 5px; }
+  .prompt { font-size: 15px; }
+  .switch span { min-width: 46px; padding: 6px; font-size: 16px; }
+  .totals > div + div { padding-left: 6%; }
+  .shop { margin-inline: -5px; }
+  .cases h3 { text-wrap: balance; }
+  .paper-slip { padding-inline: 18px; }
+}
+</style>
+</head>
+<body>
+<main class="container">
+  <section class="paper opening" aria-labelledby="title">
+    <div class="intro">
+      <div class="subject">
+        <svg aria-hidden="true" viewBox="0 0 36 29" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 14.5C12 14.5 9 4 18 4h13m-4-3.5L32 4l-5 4M3 14.5C12 14.5 9 25 18 25h13m-4-4 5 4-5 3.5M3 14.5h29m-5-4.2 5 4.2-5 4.2"/>
+        </svg>
+        图解并行计算
+      </div>
+      <h1 id="title">同时开工，<br>省的是<em>谁的时间<svg aria-hidden="true" viewBox="0 0 224 13"><path d="M3 10Q95 -3 220 6M44 11Q132 4 199 7" stroke="#89b2f7" stroke-width="3.5" stroke-linecap="round" fill="none"/></svg></em>？</h1>
+      <p>三筐衣服，每筐甩干 5 分钟。<br><span id="notice">比只开一台少等 10 分钟。</span></p>
+    </div>
+    <figure class="shop">
+      <svg id="laundry" viewBox="0 0 880 520" role="img" aria-labelledby="shop-title" xmlns="http://www.w3.org/2000/svg">
+        <title id="shop-title">三台机器各甩干一筐衣服，五分钟一起停。</title>
+        <defs>
+          <linearGradient id="pane" x2=".45" y2="1">
+            <stop stop-color="#a7ccfa"/><stop offset="1" stop-color="#eaf3ff"/>
+          </linearGradient>
+          <linearGradient id="enamel" x2=".2" y2="1">
+            <stop stop-color="#fff"/><stop offset=".69" stop-color="#f2f7ff"/><stop offset="1" stop-color="#dbe9fd"/>
+          </linearGradient>
+          <linearGradient id="rim" x1=".16" x2=".8" y2="1">
+            <stop stop-color="#fbfdff"/><stop offset=".55" stop-color="#d3e5ff"/><stop offset=".76" stop-color="#abc6ed"/><stop offset="1" stop-color="#edf4ff"/>
+          </linearGradient>
+          <linearGradient id="blue" x1=".2" x2=".82" y2="1">
+            <stop stop-color="#7caafe"/><stop offset="1" stop-color="#386ac1"/>
+          </linearGradient>
+          <linearGradient id="drum" x1="0" y1=".1" x2=".74" y2=".95">
+            <stop stop-color="#325ba2"/><stop offset=".72" stop-color="#689ae4"/><stop offset="1" stop-color="#adccff"/>
+          </linearGradient>
+          <radialGradient id="soap" cx=".3" cy=".2" r=".8">
+            <stop stop-color="white" stop-opacity=".9"/><stop offset=".61" stop-color="#f6fbff" stop-opacity=".32"/><stop offset="1" stop-color="#b4d3fc" stop-opacity=".6"/>
+          </radialGradient>
+          <pattern id="wall" width="68" height="68" patternUnits="userSpaceOnUse" y="5">
+            <path d="M0 68V0h68" fill="none" stroke="#bfd4f0" stroke-width="2"/>
+          </pattern>
+          <pattern id="rib" width="12" height="20" patternUnits="userSpaceOnUse">
+            <path d="M3 0V20" stroke="#a7c7f5" stroke-width="2"/>
+          </pattern>
+          <clipPath id="glass"><path d="M620 251V132a101 101 0 0 1 202 0v119Z"/></clipPath>
+          <clipPath id="port"><circle cx="101" cy="129" r="57"/></clipPath>
+          <g id="bubble" fill="url(#soap)" stroke="#85ade3" stroke-width="1.8">
+            <circle r="15"/><path d="M-9 -3q1-5 7-6" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+          </g>
+          <path id="glint" d="M0-12Q1-1 10 0Q1 1 0 12Q-1 1-10 0Q-1-1 0-12" fill="#709fe6"/>
+        </defs>
+        <g stroke-linecap="round" stroke-linejoin="round">
+          <path d="M0 181H880V394H0Z" fill="#e0edfd"/>
+          <path d="M0 181H880V394H0Z" fill="url(#wall)"/>
+          <path d="M0 181H880" fill="none" stroke="#b9cfeb" stroke-width="2.5"/>
+          <path d="M0 385H880V820H0Z" fill="#d7e7fc"/>
+          <g fill="none" stroke="#bfd4f3" stroke-width="2">
+            <path d="M0 385H880M0 415H880M0 466H880M0 555H880M0 688H880M100 385-350 800M224 385-96 800M363 385 231 800M507 385 639 800M655 385 993 800M777 385 1249 800"/>
+          </g>
+          <path d="M26 393H740L880 446V270L742 239Z" fill="#fff" opacity=".24"/>
+          <path d="M617 253V132a104 104 0 0 1 208 0v121Z" stroke="#a2bde2" stroke-width="13" fill="#fff"/>
+          <path d="M620 251V132a101 101 0 0 1 202 0v119Z" fill="none" stroke="white" stroke-width="14"/>
+          <g clip-path="url(#glass)">
+            <path d="M605 20H832V265H605Z" fill="url(#pane)"/>
+            <path d="M592 148q-3-21 31-21c0-29 34-45 57-23q23-6 29 13 24-3 33 31M738 99q9-16 29-16c11-27 44-27 55-5q14 1 17 21" fill="#fff" opacity=".84"/>
+            <path d="M610 212v-36h20v-21h37v28h33v-12h44v-33h41v16h31v-25h24v170H611Z" fill="#9bbfe9" opacity=".65"/>
+            <path d="M672 224h161V187q-18-22-42-8c-9-20-46-8-49 4q-23-13-28 11-32-9-42 30" fill="#bfd9fa"/>
+            <path d="M617 191 754 24M640 213 782 39" stroke="#fff" opacity=".23" stroke-width="13"/>
+            <path d="M717 22V271M605 128H840" stroke="#9cbce4" stroke-width="11"/>
+            <path d="M720 22V271M605 131H840" stroke="white" stroke-width="9"/>
+          </g>
+          <path d="M610 248H835V263H610Z" fill="white" stroke="#9bb9e2" stroke-width="2.4"/>
+          <path d="M616 267H835" stroke="#a4c1e5" stroke-width="4"/>
+
+          <g stroke="#5178b1" stroke-width="3" fill="none">
+            <path d="M52 45H373" stroke="#c4d8f4" stroke-width="10"/>
+            <path d="M52 40H373" stroke="#6285b7" stroke-width="7"/>
+            <path d="M52 39H373" stroke="#b1c8e8" stroke-width="2.5"/>
+            <path d="M115 38a9 9 0 1 1 12 9q-3 1-3 8l-39 22q-8 7 2 7h76q9-1 1-7l-40-22M243 38a9 9 0 1 1 12 9q-3 1-3 8l-39 22q-8 7 2 7h76q9-1 1-7l-40-22"/>
+          </g>
+          <g stroke="#355d98" stroke-width="2.5">
+            <path d="M106 62q18 11 36 0l27 12 18 31-23 12-6-11 2 55q-28 8-72 0l2-55-7 11-23-12 18-31Z" fill="#fdfefe"/>
+            <path d="M101 65q24 37 46 0l-6-4q-16 17-34 0Z" fill="#7fa8ee"/>
+            <path d="M68 98l18 10M162 108l19-10M90 151q38 5 68 0" fill="none" stroke="#88aee4"/>
+            <path d="M96 113h56m-56 13h56m-56 13h56" stroke="#89afea" stroke-width="6"/>
+            <path d="M92 86q6 12-2 20m61-20q-2 13 7 20" stroke="#c2d6f6" fill="none"/>
+            <path d="M234 62q18 10 36 0l25 13 18 34-24 11-5-10 2 52q-33 6-69 0l2-52-6 10-24-11 18-34Z" fill="url(#blue)"/>
+            <path d="M229 65q23 35 46 0l-6-4q-17 16-34 0Z" fill="#b6d0fa"/>
+            <path d="M256 99h19v16l-10 5-9-5Z" fill="#9ac0fe" stroke-width="1.8"/>
+            <path d="M196 104l18 8m76 0 16-8m-86 49q33 4 63 0" fill="none" stroke="#bdd6fc" stroke-width="2"/>
+            <path d="M219 88q6 17 0 24m61-24q-4 12 4 22" stroke="#416db6" fill="none"/>
+            <path d="M334 56h31v47l-25 17q-23-1-15-19l12-11Z" fill="#fff"/>
+            <path d="M339 67h23m-23 8h23" stroke="#729cec" stroke-width="4"/>
+            <path d="M350 37v21" stroke="#476eae" stroke-width="7"/>
+          </g>
+          <g transform="translate(489 104)">
+            <circle cx="3" cy="7" r="67" fill="#a8c1e3" opacity=".5"/>
+            <circle r="66" fill="url(#blue)" stroke="#355d98" stroke-width="3"/>
+            <circle r="58" fill="white" stroke="#355d98" stroke-width="2.6"/>
+            <circle r="54" fill="none" stroke="#dae8fd" stroke-width="3"/>
+            <path id="time-slice" fill="#bfd9ff" d="M0 0V-51A51 51 0 0 1 25.5-44.17Z"/>
+            <path d="M0-43V-49M0 43V49M43 0H49M-43 0H-49" stroke="#395e9c" stroke-width="4"/>
+            <path d="M0-45V-48M0 45V48M45 0H48M-45 0H-48" stroke="#829dc7" stroke-width="3" transform="rotate(30)"/>
+            <path d="M0-45V-48M0 45V48M45 0H48M-45 0H-48" stroke="#829dc7" stroke-width="3" transform="rotate(60)"/>
+            <path d="M0 0V-37" stroke="#8faad5" stroke-width="3.5" stroke-dasharray="4 6"/>
+            <path id="hand" d="M0 5V-45" transform="rotate(30)" stroke="#315fb2" stroke-width="4.8"/>
+            <path id="hour" d="M0 0V-28" transform="rotate(272.5)" stroke="#294771" stroke-width="6"/>
+            <circle r="6.5" fill="white" stroke="#264e86" stroke-width="3.6"/>
+          </g>
+          <use href="#glint" x="407" y="143"/>
+          <use href="#glint" transform="translate(578 61) scale(.8)"/>
+          <use href="#glint" transform="translate(34 90) scale(.8)"/>
+          <path d="M93 414Q291 387 728 404L831 442Q572 476 86 446Z" fill="#89aee4" opacity=".25"/>
+          <ellipse cx="429" cy="430" rx="337" ry="18" fill="#80a5d9" opacity=".45"/>
+          <defs>
+            <g id="machine" stroke="#385986" stroke-width="2.8">
+              <rect x="15" y="210" width="32" height="23" rx="4" fill="#819fcc"/>
+              <rect x="158" y="210" width="32" height="23" rx="4" fill="#819fcc"/>
+              <path d="M6 5 19-8Q22-11 30-11H202Q216-11 216 5v194q0 7-5 11l-14 11Z" fill="#a3c3f3"/>
+              <path d="M3 6 19-9q2-2 11-2h174l6 2L197 6Z" fill="#e0edff"/>
+              <rect width="202" height="224" rx="10" fill="url(#enamel)"/>
+              <path d="M1 45H201M1 202H201" fill="none" stroke="#6284b3" stroke-width="2.3"/>
+              <path d="M6 49H196M5 217H197" fill="none" stroke="#cadcf3" stroke-width="5"/>
+              <rect x="12" y="11" width="51" height="21" rx="4" stroke-width="2" fill="#e1eeff"/>
+              <path d="M26 17h23" stroke-width="3" stroke="#6b90c2"/>
+              <circle cx="97" cy="23" r="14" fill="#adc9ef" stroke-width="2.2"/>
+              <circle cx="96" cy="21" r="11" fill="white" stroke-width="1.8"/>
+              <path d="M96 16v-4" stroke="#4268a3" stroke-width="2.4"/>
+              <rect x="135" y="11" width="54" height="22" rx="5" fill="#ecf4ff" stroke-width="2.1"/>
+              <path d="M18 212H47M157 212H186" stroke="#93b2d8" stroke-width="3"/>
+              <circle cx="103" cy="132" r="72" stroke="none" fill="#aac5ea"/>
+              <circle cx="101" cy="129" r="72" fill="url(#rim)" stroke-width="2.6"/>
+              <circle cx="101" cy="129" r="61" fill="#7597c6" stroke="#90add5" stroke-width="2.5"/>
+              <circle cx="101" cy="129" r="57" fill="#dfeaf9"/>
+              <path d="M42 100a65 65 0 0 1 67-36" stroke="#fff" stroke-width="4" fill="none"/>
+              <path d="M166 113q5 15 0 32" stroke-width="5" stroke="#6087ba" fill="none"/>
+            </g>
+            <g id="on">
+              <circle cx="101" cy="129" r="57" fill="url(#drum)" stroke="#345990" stroke-width="2"/>
+              <path d="M57 134q28 16 49-1t57-3v58H44v-57Z" fill="#a8cdff"/>
+              <path d="M38 140q25-24 60 3t66-2v50H38Z" fill="#edf7ff"/>
+              <circle cx="65" cy="110" r="5" stroke="#b4d6ff" stroke-width="2.3" fill="none"/>
+              <circle cx="74" cy="96" r="3" fill="#eaf7ff"/>
+              <circle cx="137" cy="123" r="8" stroke="#d1e9ff" stroke-width="2" fill="none"/>
+              <circle cx="128" cy="110" r="3" fill="#c9e5ff"/>
+            </g>
+            <g id="reflection" stroke="#fff" fill="none">
+              <path d="M80 79 48 146 67 170 113 70Z" stroke="none" fill="#fff" opacity=".19"/>
+              <path d="M127 72 70 188" stroke-width="4" opacity=".22"/>
+              <path d="M56 113q6-23 32-30" stroke-width="6" opacity=".83"/>
+              <path d="M147 136q-3 26-35 37" opacity=".64" stroke-width="4"/>
+              <circle cx="101" cy="129" r="56" stroke="#254e87" stroke-width="3" opacity=".64"/>
+            </g>
+            <g id="off">
+              <circle cx="101" cy="129" r="56" fill="#d4e2f7"/>
+              <circle cx="101" cy="129" r="39" fill="#e6f0fe" stroke="#afc7e6" stroke-dasharray="3 7" stroke-width="3"/>
+              <path d="M94 118v22m14-22v22" stroke="#6689bc" stroke-width="6.5"/>
+            </g>
+          </defs>
+          <g class="appliance" transform="translate(104 202)">
+            <use href="#machine"/>
+            <g clip-path="url(#port)">
+              <g class="running">
+                <use href="#on"/>
+                <g transform="translate(105 137) rotate(28)" stroke="#3058a3" stroke-width="2.5">
+                  <path d="M-11-30q10 12 22 0l17 8L39-5 24 3 19-6 20 29Q0 34-20 29L-19-5-24 3-39-5-27-23Z" fill="#e9f4ff"/>
+                  <path d="M-16-6h32m-32 11h32m-32 11h32" stroke="#5281de" stroke-width="6"/>
+                </g>
+              </g>
+              <use href="#off" class="standby"/>
+              <use href="#reflection"/>
+            </g>
+            <g class="running">
+              <rect x="136.5" y="12.5" width="51" height="19" rx="4" fill="#315fae"/>
+              <path d="M146 24v-4m6 5v-7m6 9V17m6 7v-5" stroke="white" stroke-width="3"/>
+              <circle cx="178" cy="22" r="3.5" fill="white"/>
+            </g>
+          </g>
+          <g class="appliance" transform="translate(318 202)">
+            <use href="#machine"/>
+            <g clip-path="url(#port)">
+              <g class="running">
+                <use href="#on"/>
+                <g transform="translate(101 138) rotate(-31)" stroke="#244c8e" stroke-width="2.5">
+                  <path d="M-18-32H16V0Q47 0 43 20Q40 28 27 28H-4Q-18 28-18 16Z" fill="#dfefff"/>
+                  <path d="M-15-24H13M-15-15H13" stroke="#578bef" stroke-width="5"/>
+                  <path d="M-17 9Q-4 12-3 27Q-20 27-17 9M29 2Q20 12 25 27Q42 27 43 19Q44 6 29 2Z" fill="#8db8fa"/>
+                </g>
+              </g>
+              <use href="#off" class="standby"/>
+              <use href="#reflection"/>
+            </g>
+            <g class="running">
+              <rect x="136.5" y="12.5" width="51" height="19" rx="4" fill="#315fae"/>
+              <path d="M146 24v-4m6 5v-7m6 9V17m6 7v-5" stroke="white" stroke-width="3"/>
+              <circle cx="178" cy="22" r="3.5" fill="white"/>
+            </g>
+          </g>
+          <g class="appliance" transform="translate(532 202)">
+            <use href="#machine"/>
+            <g clip-path="url(#port)">
+              <g class="running">
+                <use href="#on"/>
+                <g transform="translate(102 137) rotate(22)" stroke="#274f90" stroke-width="2.5">
+                  <path d="M-33-24Q-18-18-8-24T13-26Q24-21 33-27V23Q22 28 13 24T-10 25Q-21 32-33 25Z" fill="#9bc5ff"/>
+                  <path d="M-28 14Q-17 16-8 12T14 12Q20 16 29 11M-28-14Q-17-12-8-16T14-16Q20-12 29-17" stroke="#fff" stroke-width="4" fill="none"/>
+                  <path d="M-19-4v8M-3-8V7M13-7V5" stroke="#628ee5" fill="none"/>
+                </g>
+              </g>
+              <use href="#off" class="standby"/>
+              <use href="#reflection"/>
+            </g>
+            <g class="running">
+              <rect x="136.5" y="12.5" width="51" height="19" rx="4" fill="#315fae"/>
+              <path d="M146 24v-4m6 5v-7m6 9V17m6 7v-5" stroke="white" stroke-width="3"/>
+              <circle cx="178" cy="22" r="3.5" fill="white"/>
+            </g>
+          </g>
+          <g transform="translate(24 336)" stroke="#3f6498" stroke-width="2.7">
+            <ellipse cx="79" cy="134" rx="83" ry="12" fill="#87ace4" opacity=".38" stroke="none"/>
+            <path d="M11 54Q2 24 31 23Q37 3 51 12Q72-9 101 19Q146 4 143 43L124 68Z" fill="#fcfeff"/>
+            <path d="M19 47Q13 23 46 30q9-17 20-12t23 24l-9 26Z" fill="#95bdff"/>
+            <path d="M83 46q11-26 32-19 23-11 29 22L108 71Z" fill="url(#blue)"/>
+            <path d="M5 48H153L137 122q-2 10-12 10H31q-10 0-12-10Z" fill="url(#enamel)"/>
+            <path d="M21 66V58H142v8Z" stroke="none" fill="#b9d2f5"/>
+            <path d="M34 78l4 35m13-35 3 35m15-35 1 35m16-35-1 35m17-35-3 35m20-35-5 35" fill="none" stroke="#739dd9" stroke-width="8"/>
+            <rect x="0" y="46" width="158" height="14" rx="7" fill="#b9d8ff"/>
+            <path d="M47 23q7-4 18 3l16 25q-3 22-23 32L30 47Z" fill="white"/>
+            <path d="M42 55Q53 56 66 37M49 63q13-2 21-16" fill="none" stroke="#81a7e5" stroke-width="5"/>
+          </g>
+
+          <g transform="translate(786 380)">
+            <ellipse cx="0" cy="68" rx="66" ry="11" fill="#81a9e0" opacity=".44"/>
+            <g stroke="#375f9c" stroke-width="3.1">
+              <path d="M-5 17Q-6-56-34-90M4 6Q11-46 40-85M0 9Q19-83 3-140M5 5Q12-28 50-41" fill="none"/>
+              <path d="M-22-62Q-56-56-66-107Q-17-101-22-62Z" fill="#accbff"/>
+              <path d="M15-57Q10-103 60-120Q51-72 15-57Z" fill="#80acf1"/>
+              <path d="M6-100Q-28-126-9-166Q21-153 6-100Z" fill="#678fd8"/>
+              <path d="M20-21Q32-67 78-56Q58-18 20-21Z" fill="#b0d3ff"/>
+              <path d="M-8-25Q-12-57-65-54Q-51-16-8-25Z" fill="#729ee7"/>
+              <path d="M-10-155 4-108M-52-94-24-66M50-106 18-63M26-26 66-51M-15-29-48-46" fill="none" stroke-width="1.9"/>
+              <path d="M-38 0 38 0 29 60Q27 66 21 66H-21Q-27 66-29 60Z" fill="url(#enamel)"/>
+              <path d="M-30 11 31 11 25 57H-21Z" fill="url(#rib)" stroke="none"/>
+              <rect x="-44" y="-7" width="88" height="17" rx="5" fill="#f6fbff"/>
+            </g>
+          </g>
+          <use href="#bubble" transform="translate(67 246) scale(1.24)"/>
+          <use href="#bubble" transform="translate(37 288) scale(.65)"/>
+          <use href="#bubble" transform="translate(583 139) scale(.8)"/>
+          <use href="#bubble" transform="translate(558 169) scale(.48)"/>
+          <use href="#glint" transform="translate(82 292) scale(.85)"/>
+          <use href="#glint" x="211" y="465"/>
+          <use href="#glint" transform="translate(713 459) scale(.65)"/>
+        </g>
+      </svg>
+    </figure>
+    <div class="control">
+      <div class="choice" role="radiogroup" aria-labelledby="pick">
+        <span class="prompt" id="pick">开几台？</span>
+        <div class="switch">
+          <label><input type="radio" name="machines" value="1" aria-label="1 台"><span>1 台</span></label>
+          <label><input type="radio" name="machines" value="2" aria-label="2 台"><span>2 台</span></label>
+          <label><input type="radio" name="machines" value="3" aria-label="3 台" checked><span>3 台</span></label>
+        </div>
+      </div>
+      <dl class="totals" aria-live="polite" aria-atomic="true">
+        <div>
+          <dt>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></svg>
+            你要等
+          </dt>
+          <dd><span id="wait">5</span>分钟</dd>
+        </div>
+        <div>
+          <dt>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2.5"/><circle cx="12" cy="14" r="4.2"/><path d="M4 7h16M7.5 4.5h1"/></svg>
+            机器合计
+          </dt>
+          <dd><span>15</span>分钟</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+  <section class="math" aria-label="等待时间与累计用时">
+    <div class="paper plan">
+      <h2>等多久，看最后一筐</h2>
+      <p id="rounds">三筐同时转，5 分钟后停。</p>
+      <div class="schedule" id="schedule" role="img" aria-label="三筐衣服同时甩干，在第五分钟完成。">
+        <div class="ruler">
+          <span>0</span><span class="end">5</span><span>10</span><span>15 <small>分钟</small></span>
+        </div>
+        <div class="row-label" style="grid-area:2/1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="white" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="1.5" width="17" height="21" rx="2.5"/><path d="M4 7h16M7 4.5h1"/><circle cx="12" cy="14.5" r="4.5" fill="#dceaff"/></svg>1 号机</div>
+        <div class="row-label" style="grid-area:3/1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="white" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="1.5" width="17" height="21" rx="2.5"/><path d="M4 7h16M7 4.5h1"/><circle cx="12" cy="14.5" r="4.5" fill="#dceaff"/></svg>2 号机</div>
+        <div class="row-label" style="grid-area:4/1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="white" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="1.5" width="17" height="21" rx="2.5"/><path d="M4 7h16M7 4.5h1"/><circle cx="12" cy="14.5" r="4.5" fill="#dceaff"/></svg>3 号机</div>
+        <div class="lanes">
+          <i class="lane" style="grid-row:1"></i>
+          <i class="lane" style="grid-row:2"></i>
+          <i class="lane" style="grid-row:3"></i>
+          <i class="guide"></i><i class="guide"></i><i class="guide"></i>
+          <div class="load" style="grid-row:1">
+            <svg viewBox="0 0 34 32" aria-hidden="true" stroke="#365d9c" stroke-width="1.7" stroke-linejoin="round">
+              <path d="M11 3q6 6 12 0l6 3 4 8-6 3-2-4v16H9V13l-2 4-6-3 4-8Z" fill="white"/>
+              <path d="M10 15h14M10 20h14M10 25h14" stroke="#74a0eb" stroke-width="2.6"/>
+            </svg>第一筐
+          </div>
+          <div class="load" style="grid-row:2">
+            <svg viewBox="0 0 34 32" aria-hidden="true" stroke="#365d9c" stroke-width="1.7" stroke-linejoin="round">
+              <path d="M9 2h14v18l-10 9q-10 3-11-5l9-9Z" fill="white" transform="rotate(12 15 15)"/>
+              <path d="M12 5 25 8M12 9l12 3" stroke="#5485dc" stroke-width="2.6"/>
+              <path d="M7 20q8 1 6 9-10 2-10-6Z" fill="#7facf4"/>
+            </svg>第二筐
+          </div>
+          <div class="load" style="grid-row:3">
+            <svg viewBox="0 0 34 32" aria-hidden="true" stroke="#365d9c" stroke-width="1.7" stroke-linejoin="round">
+              <path d="M3 5q7 3 14 0t14 0v21q-7-3-14 0T3 26Z" fill="#88b4f9"/>
+              <path d="M5 10q5 2 12-1t12 0M5 22q5 2 12-1t12 0" stroke="white" stroke-width="2.2" fill="none"/>
+            </svg>第三筐
+          </div>
+          <i class="finish"></i>
+        </div>
+      </div>
+    </div>
+    <aside class="ticket" aria-labelledby="receipt">
+      <div class="paper-slip">
+        <h2 id="receipt">
+          <svg viewBox="0 0 27 29" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 27V2h19v25l-5-3-4.5 3L9 24Z" fill="#f2f7ff"/><path d="M9 8h9M9 13h9M9 18h4"/>
+          </svg>
+          机器用时小票
+        </h2>
+        <dl class="usage">
+          <div><dt>1 号机</dt><dd>1 筐 × 5 分钟</dd><dd>5 分钟</dd></div>
+          <div><dt>2 号机</dt><dd>1 筐 × 5 分钟</dd><dd>5 分钟</dd></div>
+          <div><dt>3 号机</dt><dd>1 筐 × 5 分钟</dd><dd>5 分钟</dd></div>
+        </dl>
+        <div class="sum">合计<strong><span>15</span>分钟</strong></div>
+      </div>
+    </aside>
+  </section>
+  <section class="transfer" aria-labelledby="transfer-title">
+    <h2 id="transfer-title">换成电脑，哪些活能一起干？</h2>
+    <p>看下一步是否需要上一步的结果。假设每项工作都花 5 分钟。</p>
+    <div class="cases">
+      <figure class="paper">
+        <svg viewBox="0 0 620 202" role="img" aria-label="三台电脑同时导出三段不同的视频，都在五分钟时完成。">
+          <defs>
+            <g id="computer">
+              <ellipse cx="92" cy="158" rx="90" ry="8" fill="#d8e6fb"/>
+              <path d="M78 122H106L113 145H71Z" fill="url(#rim)" stroke="#385986" stroke-width="2.5"/>
+              <rect x="56" y="145" width="72" height="8" rx="4" fill="#e6f2ff" stroke="#385986" stroke-width="2.5"/>
+              <rect x="4" y="13" width="176" height="116" rx="10" fill="url(#enamel)" stroke="#385986" stroke-width="2.9"/>
+              <path d="M5 111H179" stroke="#7096c7" stroke-width="2"/>
+              <circle cx="92" cy="120" r="3" fill="#6993cf"/>
+              <rect x="14" y="23" width="156" height="78" rx="4" fill="url(#pane)"/>
+              <path d="M20 93H162" stroke="#f3f8ff" stroke-width="6" stroke-linecap="round"/>
+            </g>
+            <g id="export-done">
+              <path d="M21 93H161" stroke="#4777cc" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="161" cy="93" r="5" fill="#3461b8"/>
+              <circle cx="155" cy="25" r="21" fill="#f8fbff" stroke="#3d6cbd" stroke-width="3.2"/>
+              <path d="M145 25 152 32 166 18" fill="none" stroke="#3a6acc" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.3"/>
+            </g>
+          </defs>
+          <path d="M31 157C-10 115 25 23 95 24S234 1 336 13 602 1 600 105s-131 84-243 86S86 195 31 157Z" fill="#eef5ff"/>
+          <g transform="translate(11 20)">
+            <use href="#computer"/>
+            <circle cx="54" cy="45" r="12" fill="white"/>
+            <path d="M14 85 77 37 132 85Z" fill="#618cd5"/>
+            <path d="M57 52 77 37 97 54 83 50 75 56 71 51Z" fill="#f1f7ff"/>
+            <path d="M63 85 125 47 170 84Z" fill="#91b4f0"/>
+            <path d="M14 85 54 69 87 85Z" fill="#81a9e9"/>
+            <use href="#export-done"/>
+          </g>
+          <g transform="translate(218 20)">
+            <use href="#computer"/>
+            <path d="M14 66q32-6 58 0t50 0 48-2v21H14Z" fill="#78a2e7"/>
+            <path d="M40 79h21m64-5h15" stroke="#e7f2ff" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M66 65h53l-9 10H78Z" stroke-width="2" stroke="#4775b8" fill="#f8fbff"/>
+            <path d="M94 31V65" stroke="#456fb2" stroke-width="2.7"/>
+            <path d="M89 33 65 60H89ZM99 39 116 60H99Z" fill="white"/>
+            <path d="M38 44q4-6 9-6t9 6M51 37q4-5 8-5 6 0 8 5" stroke="#6494db" stroke-width="2" fill="none"/>
+            <use href="#export-done"/>
+          </g>
+          <g transform="translate(425 20)">
+            <use href="#computer"/>
+            <path d="M14 84V67H28V51H63V67H85V35H108V64H144V52H170V84Z" fill="#9abbec"/>
+            <path d="M37 85V68H58V39H81V85M99 85V66H116V49H135V85" fill="#608cd3"/>
+            <path d="M64 47h11m-11 9h11m-11 9h11m-11 9h11M121 57h9m-9 9h9m-9 9h9" stroke="#e8f4ff" stroke-width="4" stroke-dasharray="4 3"/>
+            <use href="#export-done"/>
+          </g>
+        </svg>
+        <figcaption>
+          <h3>三段视频同时导出，<span>等 5 分钟</span></h3>
+          <p>三台电脑各管一段，谁也不用等谁。这就是并行。</p>
+        </figcaption>
+      </figure>
+      <figure class="paper">
+        <svg viewBox="0 0 620 202" role="img" aria-label="同一段视频先剪辑成片，再导出为文件，最后上传。三步各五分钟，共十五分钟。">
+          <defs>
+            <g id="next" stroke="#5079bc" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M0 0H56M44-12 56 0 44 12"/>
+            </g>
+          </defs>
+          <path d="M33 82Q33 24 109 23T280 8Q390 0 486 22C630 53 620 161 534 177S323 201 190 185 2 159 33 82Z" fill="#eef5ff"/>
+          <g stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="99" cy="169" rx="79" ry="7" fill="#ccddf4"/>
+            <g transform="rotate(-8 88 97)">
+              <rect x="20" y="53" width="136" height="89" rx="6" fill="url(#blue)" stroke="#385986" stroke-width="3.2"/>
+              <path d="M32 64H150M32 130H150" stroke="#eaf4ff" stroke-width="7" stroke-dasharray="5 12"/>
+              <path d="M21 76H155V119H21Z" fill="white"/>
+              <path d="M34 84h27v26H34ZM72 84h27v26H72ZM110 84h27v26H110Z" fill="#c5daf8"/>
+            </g>
+            <g fill="#fff" stroke="#385986" stroke-width="3.2">
+              <path d="M109 118Q86 82 87 39L134 119M129 120Q159 74 153 37L108 111" fill="url(#enamel)"/>
+              <circle cx="119" cy="99" r="5.5" fill="#8db4ec"/>
+              <circle cx="99" cy="129" r="16" stroke-width="8" stroke="#416eb8"/>
+              <circle cx="140" cy="129" r="16" stroke-width="8" stroke="#416eb8"/>
+            </g>
+            <use href="#next" x="178" y="99"/>
+            <ellipse cx="311" cy="169" rx="61" ry="7" fill="#ccddf4"/>
+            <path d="M269 33H333L366 67V148Q366 156 358 156H269Q261 156 261 148V41Q261 33 269 33Z" fill="url(#enamel)" stroke="#385986" stroke-width="3.3"/>
+            <path d="M333 33V60Q333 67 340 67H366Z" fill="#a4c4f1" stroke="#385986" stroke-width="3.2"/>
+            <rect x="278" y="79" width="70" height="52" rx="7" fill="url(#blue)" stroke="#3e65a3" stroke-width="2.6"/>
+            <path d="M306 92 327 105 306 118Z" fill="white" stroke="white" stroke-width="3"/>
+            <use href="#next" x="388" y="99"/>
+            <ellipse cx="533" cy="169" rx="66" ry="7" fill="#ccddf4"/>
+            <path d="M489 131a31 31 0 0 1 1-62c13-44 76-38 83 4a29 29 0 0 1 0 58Z" fill="url(#enamel)" stroke="#385986" stroke-width="3.3"/>
+            <path d="M489 69q16 0 24 11M572 73q-16 0-20 7" fill="none" stroke="#8aaddb" stroke-width="3"/>
+            <path d="M521 150V113H501L531 83 561 113H541V150Z" fill="url(#blue)" stroke="#385986" stroke-width="3"/>
+            <use href="#glint" x="472" y="44"/>
+            <use href="#glint" transform="translate(590 46) scale(.8)"/>
+          </g>
+        </svg>
+        <figcaption>
+          <h3>一段视频分三步，<span>等 15 分钟</span></h3>
+          <p>先剪辑，再导出，拿到成片才能上传。这就是串行。</p>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const appliances = document.querySelectorAll('.appliance');
+const choice = document.querySelector('.choice');
+function showCount() {
+  const count = Number(choice.querySelector(':checked').value);
+  const minutes = Math.ceil(3 / count) * 5;
+  const angle = minutes * Math.PI / 30;
+  get('wait').textContent = minutes;
+  get('hand').setAttribute('transform', 'rotate(' + minutes * 6 + ')');
+  get('hour').setAttribute('transform', 'rotate(' + (270 + minutes / 2) + ')');
+  get('time-slice').setAttribute('d', 'M0 0V-51A51 51 0 0 1 ' + (51 * Math.sin(angle)) + ' ' + (-51 * Math.cos(angle)) + 'Z');
+  get('shop-title').textContent = count + ' 台机器甩干三筐衣服，墙上时钟走了 ' + minutes + ' 分钟。';
+  appliances.forEach((machine, i) => machine.classList.toggle('idle', i >= count));
+  get('notice').textContent = [
+    '一筐接一筐，要等 15 分钟。',
+    '比只开一台少等 5 分钟。',
+    '比只开一台少等 10 分钟。'
+  ][count - 1];
+  get('rounds').textContent = [
+    '第三筐要等 10 分钟才上机。',
+    '第一筐甩完，第三筐才上机。',
+    '三筐同时转，5 分钟后停。'
+  ][count - 1];
+  const rows = [0, 0, 0];
+  const schedule = [];
+  document.querySelectorAll('.load').forEach((load, i) => {
+    const machine = i % count;
+    const round = rows[machine]++;
+    load.style.gridArea = (machine + 1) + ' / ' + (round + 1);
+    schedule.push(load.textContent.trim() + '在' + (machine + 1) + '号机，第' + (round * 5) + '到' + ((round + 1) * 5) + '分钟');
+  });
+  get('schedule').setAttribute('aria-label', schedule.join('。'));
+  document.querySelector('.finish').style.left = (minutes / 15 * 100) + '%';
+  document.querySelectorAll('.ruler span').forEach((tick, i) => tick.classList.toggle('end', i * 5 === minutes));
+  document.querySelectorAll('.usage div').forEach((row, i) => {
+    const [items, time] = row.querySelectorAll('dd');
+    items.textContent = rows[i] ? rows[i] + ' 筐 × 5 分钟' : '空闲';
+    time.textContent = (rows[i] * 5) + ' 分钟';
+  });
+}
+choice.addEventListener('change', showCount);
+showCount();
+</script>
+</body>
+</html>

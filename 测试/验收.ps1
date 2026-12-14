@@ -26,18 +26,22 @@ try {
                 @('src/ui/orders.js', '@app/db', 1),
                 @('src/ui/orders.js', '@app/db/customers', 1),
                 @('src/ui/orders.js', '@app/api', 0),
-                @('src/server/orders.js', '@app/db', 0)
+                @('src/server/orders.js', '@app/db', 0),
+                @('src/ui/orders.js', '@app/db', 1, $true),
+                @('src/ui/orders.js', '@app/api', 1, $true)
             )) {
-                $file, $module, $expected = $case
-                $report = "import { customers } from '$module';" |
-                    node $EslintCli --stdin --stdin-filename $file --format json
+                $file, $module, $expected, $disable = $case
+                $source = "import { customers } from '$module';"
+                if ($disable) { $source = "// eslint-disable-next-line no-restricted-imports`n$source" }
+                $report = $source | node $EslintCli --max-warnings 0 --stdin --stdin-filename $file --format json
                 $code = $LASTEXITCODE
                 if ($code -ne $expected) { throw "$file 引入 $module 的结果异常 $report" }
                 $result = $report | ConvertFrom-Json
-                if ($expected -and $result.messages[0].ruleId -ne 'no-restricted-imports') {
+                if ($expected -and $module -ne '@app/api' -and $result.messages.ruleId -notcontains 'no-restricted-imports') {
                     throw "未命中模块边界规则 $report"
                 }
-                Write-Host "通过  写入前检查 $file 引入 $module，违规数 $($result.errorCount)"
+                if ($disable -and !$result.warningCount) { throw "未识别内联禁用指令 $report" }
+                Write-Host "通过  $file 引入 $module，错误 $($result.errorCount)，告警 $($result.warningCount)"
             }
         } finally { Pop-Location }
     }
@@ -68,6 +72,16 @@ try {
     }
     if (& $install -Destination $profileDir -Check) { throw '重复接入发生变动' }
     Write-Host '通过  四个入口、三个技能目录、手册和重复安装'
+
+    $manuals = "$profileDir/.ljs-dev/手册"
+    $visual = [IO.File]::ReadAllText("$manuals/HTML页面视觉规范.md")
+    if (!$prefs.Contains('~/.ljs-dev/手册/HTML页面视觉规范.md') -or !$visual.Contains('](并行计算图解.html)')) {
+        throw '全局入口到视觉规范或图解的链接缺失'
+    }
+    if ([IO.File]::ReadAllText("$manuals/并行计算图解.html") -cne [IO.File]::ReadAllText("$repo/手册/并行计算图解.html")) {
+        throw '图解内容不一致'
+    }
+    Write-Host '通过  新电脑能从全局入口找到视觉规范和配套图解'
 
     $existing = Join-Path $lab '已有配置'
     $original = "原有指令`r`n保留这行"
@@ -100,6 +114,7 @@ try {
         }
     }
     if (Test-Path -LiteralPath $edited) { throw '撤回后有技能残留' }
+    if (Test-Path -LiteralPath "$existing/.ljs-dev/手册/并行计算图解.html") { throw '撤回后有图解残留' }
     Write-Host '通过  冲突不覆盖，撤回保留个人改动和编码'
 
     $collision = Join-Path $lab '同名文件'
