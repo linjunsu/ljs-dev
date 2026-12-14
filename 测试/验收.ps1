@@ -99,6 +99,10 @@ try {
     if (& $install -Destination $profileDir -Check) { throw '重复接入发生变动' }
     Write-Host '通过  四个入口、三个技能目录、手册和重复安装'
 
+    $runner = "$profileDir/.ljs-dev/协作.ps1"
+    if ([IO.File]::ReadAllText($runner) -cne [IO.File]::ReadAllText("$repo/协作.ps1")) { throw '协作程序未完整安装' }
+    & "$bundle/测试/协作.ps1" -Lab $lab -Runner $runner
+
     $manuals = "$profileDir/.ljs-dev/手册"
     $visual = [IO.File]::ReadAllText("$manuals/HTML页面视觉规范.md")
     if (!$prefs.Contains('~/.ljs-dev/手册/HTML页面视觉规范.md') -or !$visual.Contains('](并行计算图解.html)')) {
@@ -140,6 +144,7 @@ try {
         }
     }
     if (Test-Path -LiteralPath $edited) { throw '撤回后有技能残留' }
+    if (Test-Path -LiteralPath "$existing/.ljs-dev/协作.ps1") { throw '撤回后有协作程序残留' }
     if (Test-Path -LiteralPath "$existing/.ljs-dev/手册/并行计算图解.html") { throw '撤回后有图解残留' }
     Write-Host '通过  冲突不覆盖，撤回保留个人改动和编码'
 
