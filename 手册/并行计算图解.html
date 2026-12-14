@@ -2,7 +2,6 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>同时开工，省的是谁的时间？ · 并行计算图解</title>
 <style>
 :root {
@@ -240,29 +239,6 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
 }
 .sum strong { display: inline-flex; align-items: baseline; line-height: 1; gap: 6px; color: var(--accent); }
 .sum strong span { font: 600 36px/1 var(--number); }
-@media (max-width: 1020px) {
-  .math { grid-template-columns: minmax(0, 1.5fr) minmax(306px, 1fr); }
-  .schedule { grid-template-columns: 55px 1fr; column-gap: 7px; }
-  .row-label svg { display: none; }
-  .usage dd:nth-child(2) { font-size: 15px; }
-  .load { gap: 4px; }
-}
-@media (max-width: 800px) {
-  .math { grid-template-columns: minmax(0, 1fr); }
-  .plan { padding: 24px 20px; }
-  .paper-slip { padding: 18px 24px 22px; }
-  .paper-slip h2 { padding-bottom: 12px; }
-  .usage { gap: 8px; }
-  .sum { padding-top: 12px; }
-}
-@media (max-width: 560px) {
-  .schedule { gap: 0 4px; margin-top: 18px; padding-right: 5px; grid-template-columns: 50px 1fr; min-height: 180px; }
-  .row-label { font-size: 15px; }
-  .load { flex-direction: column; gap: 0; font-size: 14px; height: 88%; line-height: 1.3; border-radius: 7px; }
-  .load svg { height: 22px; width: 22px; }
-  .ruler span:last-child { right: -5px; }
-  .usage div { gap: 5px; }
-}
 
 .transfer { margin-block: clamp(6px, 1.2vw, 18px) 10px; }
 .transfer > h2 { margin-left: 3px; }
@@ -278,52 +254,6 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
 .cases p { margin-top: 7px; }
 .cases h3 span { color: var(--accent); white-space: nowrap; }
 .cases figure:last-child h3 span { color: var(--ink); }
-@media (max-width: 800px) {
-  .cases { grid-template-columns: minmax(0, 1fr); }
-  .cases figure { padding: 18px 20px 22px; }
-  .transfer > h2 { font-size: clamp(21px, 5.8vw, 27px); }
-  .transfer > p { margin-bottom: 16px; }
-  .cases h3 { font-size: 19px; }
-}
-
-@media (max-width:1050px) {
-  .opening { grid-template-columns: 43fr 57fr; padding-left: 26px; }
-  .intro p { font-size: 17px; }
-  .choice { gap: 6px; }
-  .switch span { min-width: 58px; }
-}
-@media (max-width:860px) {
-  .container { padding: 16px 14px 36px; }
-  .opening { grid-template-columns: 100%; grid-template-rows: auto; gap: 18px; padding: 22px 20px; border-radius: 22px; }
-  .intro { padding: 0; }
-  h1 { font-size: clamp(31px, 6.3vw, 42px); }
-  .intro p { max-width: 33em; }
-  .shop { grid-area: auto; margin-inline: -8px; border-radius: 15px; }
-  .control { padding: 0; }
-  .choice { gap: 10px; justify-content: space-between; max-width: 420px; }
-  .switch span { min-width: clamp(56px, 15vw, 82px); }
-  .totals { gap: 0; max-width: 420px; margin-top: 18px; }
-  .totals > div { flex-basis: 50%; text-align: left; padding-left: 2px; }
-  .totals > div + div { padding-left: 9%; }
-}
-@media (min-width: 650px) and (max-width: 860px) {
-  .opening { grid-template-columns: 1fr 1fr; padding: 26px 28px 20px; align-items: center; }
-  .shop { grid-column: 1 / -1; grid-row: 2; }
-  .control { grid-column: 2; grid-row: 1; }
-  .switch span { min-width: clamp(58px, 8vw, 68px); }
-  h1 { font-size: clamp(32px, 5vw, 41px); }
-  .totals { margin-top: 25px; }
-}
-@media (max-width:365px) {
-  .opening { padding: 18px 15px; }
-  .choice { gap: 5px; }
-  .prompt { font-size: 15px; }
-  .switch span { min-width: 46px; padding: 6px; font-size: 16px; }
-  .totals > div + div { padding-left: 6%; }
-  .shop { margin-inline: -5px; }
-  .cases h3 { text-wrap: balance; }
-  .paper-slip { padding-inline: 18px; }
-}
 </style>
 </head>
 <body>
