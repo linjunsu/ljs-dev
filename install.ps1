@@ -27,6 +27,9 @@ foreach ($skill in Get-ChildItem -LiteralPath "$PSScriptRoot/skills" -Directory 
     $content = [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")
     foreach ($dir in $skillRoots) { $files["$dir/$($skill.Name)/SKILL.md"] = $content }
 }
+$pageChecks = 'ljs-design/scripts/page-checks.mjs'
+$checkSource = [IO.File]::ReadAllText("$PSScriptRoot/skills/$pageChecks")
+foreach ($dir in $skillRoots) { $files["$dir/$pageChecks"] = $checkSource }
 foreach ($guide in Get-ChildItem -LiteralPath "$PSScriptRoot/手册" -File) {
     if ($guide.Extension -ne '.md' -and $guide.Name -ne '并行计算图解.html') { continue }
     $files[".ljs-dev/手册/$($guide.Name)"] = [IO.File]::ReadAllText($guide.FullName)

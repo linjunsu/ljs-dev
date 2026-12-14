@@ -1,9 +1,10 @@
 #requires -Version 7.3
-param([string]$EslintCli)
+param([string]$EslintCli, [string]$PlaywrightRoot)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 if ($EslintCli) { $EslintCli = (Resolve-Path -LiteralPath $EslintCli).Path }
+if ($PlaywrightRoot) { $PlaywrightRoot = (Resolve-Path -LiteralPath $PlaywrightRoot).Path }
 $repo = Split-Path -Parent $PSScriptRoot
 $lab = [IO.Directory]::CreateTempSubdirectory('ljs-dev-').FullName
 
@@ -91,6 +92,30 @@ try {
         }
     }
     Write-Host '通过  四个入口引用的技能均可从安装目录读取'
+    $checks = 'ljs-design/scripts/page-checks.mjs'
+    foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
+        if ([IO.File]::ReadAllText("$profileDir/$folder/$checks") -cne [IO.File]::ReadAllText("$repo/skills/$checks")) {
+            throw "界面检查脚本与源码不同 $folder"
+        }
+    }
+    $installedChecks = "$profileDir/.agents/skills/$checks"
+    node --check $installedChecks
+    if ($LASTEXITCODE) { throw '界面检查脚本语法错误' }
+    Write-Host '通过  三个技能目录中的界面检查脚本与源码一致'
+    if ($EslintCli) {
+        Push-Location -LiteralPath $lab
+        try {
+            node $EslintCli --max-warnings 0 --rule 'no-unused-vars:error' --rule 'no-undef:error' $installedChecks "$bundle/测试/界面验收.mjs"
+            if ($LASTEXITCODE) { throw '界面检查工具未通过 Lint' }
+            Write-Host '通过  界面工具及浏览器用例的静态检查'
+        } finally { Pop-Location }
+    }
+    if ($PlaywrightRoot) {
+        node "$bundle/测试/界面验收.mjs" $installedChecks $PlaywrightRoot
+        if ($LASTEXITCODE) { throw '浏览器中的产品界面正反例未通过' }
+    } else {
+        Write-Host '未运行  传入 -PlaywrightRoot 指向装有 playwright 的目录，执行浏览器正反例'
+    }
     foreach ($guide in Get-ChildItem -LiteralPath "$repo/手册" -Filter '*.md') {
         if ([IO.File]::ReadAllText("$profileDir/.ljs-dev/手册/$($guide.Name)") -cne [IO.File]::ReadAllText($guide.FullName)) {
             throw "手册不一致 $guide"
@@ -144,6 +169,9 @@ try {
         }
     }
     if (Test-Path -LiteralPath $edited) { throw '撤回后有技能残留' }
+    foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
+        if (Test-Path -LiteralPath "$existing/$folder/$checks") { throw "撤回后有界面工具残留 $folder" }
+    }
     if (Test-Path -LiteralPath "$existing/.ljs-dev/协作.ps1") { throw '撤回后有协作程序残留' }
     if (Test-Path -LiteralPath "$existing/.ljs-dev/手册/并行计算图解.html") { throw '撤回后有图解残留' }
     Write-Host '通过  冲突不覆盖，撤回保留个人改动和编码'
