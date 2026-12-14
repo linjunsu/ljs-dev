@@ -6,7 +6,6 @@ $PSNativeCommandUseErrorActionPreference = $false
 if ($EslintCli) { $EslintCli = (Resolve-Path -LiteralPath $EslintCli).Path }
 $repo = Split-Path -Parent $PSScriptRoot
 $lab = [IO.Directory]::CreateTempSubdirectory('ljs-dev-').FullName
-$install = Join-Path $repo 'install.ps1'
 
 function Test-GitCase([string]$Name, [string[]]$Options, [string]$ExpectedError = '') {
     $output = git -c user.name=Example -c user.email=dev@example.invalid -c core.hooksPath=.git/hooks @Options 2>&1
@@ -46,6 +45,29 @@ try {
         } finally { Pop-Location }
     }
 
+    $zip = Join-Path $lab '换机.zip'
+    $page = Join-Path $lab '说明页.html'
+    [IO.File]::WriteAllText($page, "<script>`nconst files={};`n</script>")
+    & "$repo/打包.ps1" -ZipPath $zip -PagePath $page
+    & "$repo/打包.ps1" -ZipPath $zip -PagePath $page
+    $line = [IO.File]::ReadAllLines($page)[1]
+    if ($line.Contains('</script>')) { throw '内嵌的样页会提前结束脚本' }
+    $embedded = $line.Substring('const files='.Length).TrimEnd(';') | ConvertFrom-Json -AsHashtable
+    $unpacked = Join-Path $lab '解包'
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
+    $bundle = "$unpacked/ljs-dev"
+    $install = "$bundle/install.ps1"
+    foreach ($name in $embedded.Keys) {
+        $original = [IO.File]::ReadAllText("$repo/$name")
+        if ($embedded[$name] -cne $original -or [IO.File]::ReadAllText("$bundle/$name") -cne $original) {
+            throw "打包内容和原文不一致 $name"
+        }
+    }
+    if (!(Test-Path -LiteralPath "$bundle/打包.ps1") -or $embedded.Count -ne @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Force).Count) {
+        throw '包内清单与说明页不一致'
+    }
+    Write-Host '通过  重复打包、解压和离线说明页内容一致'
+
     $profileDir = Join-Path $lab '新电脑'
     $entries = '.claude/CLAUDE.md','.codex/AGENTS.md','.gemini/AGENTS.md','.dsh/AGENTS.md'
     $plan = & $install -Destination $profileDir -Check
@@ -57,14 +79,18 @@ try {
         $actual = [IO.File]::ReadAllText("$profileDir/$entry")
         if (!$actual.Contains($workflow) -or !$actual.Contains($prefs)) { throw "全局正文不完整 $entry" }
     }
+    $listed = [regex]::Matches($workflow, '`(ljs-[a-z-]+)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+    $skills = @(Get-ChildItem -LiteralPath "$repo/skills" -Directory -Filter 'ljs-*')
+    if (!$listed -or (Compare-Object $skills.Name $listed)) { throw '全局规则引用的技能和安装清单不一致' }
     foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
-        foreach ($skill in Get-ChildItem -LiteralPath "$repo/skills" -Directory) {
+        foreach ($skill in $skills) {
             $copy = "$profileDir/$folder/$($skill.Name)/SKILL.md"
             if ([IO.File]::ReadAllText($copy) -cne [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")) {
                 throw "技能内容不一致 $copy"
             }
         }
     }
+    Write-Host '通过  四个入口引用的技能均可从安装目录读取'
     foreach ($guide in Get-ChildItem -LiteralPath "$repo/手册" -Filter '*.md') {
         if ([IO.File]::ReadAllText("$profileDir/.ljs-dev/手册/$($guide.Name)") -cne [IO.File]::ReadAllText($guide.FullName)) {
             throw "手册不一致 $guide"
