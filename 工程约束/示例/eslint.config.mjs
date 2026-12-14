@@ -1,5 +1,6 @@
 // 这个示例项目把页面放在 src/ui，数据库操作由服务端负责。
 export default [
+  { linterOptions: { noInlineConfig: true } },
   {
     files: ['src/ui/**/*.{js,mjs}'],
     rules: {
