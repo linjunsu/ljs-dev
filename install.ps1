@@ -22,6 +22,7 @@ $prefs = [IO.File]::ReadAllText("$PSScriptRoot/个人偏好.md").Trim()
 $block = "<!-- ljs-dev:begin -->`n$rules`n`n$prefs`n<!-- ljs-dev:end -->`n"
 $files = [ordered]@{}
 foreach ($entry in $entries) { $files[$entry] = $block }
+$files['.ljs-dev/协作.ps1'] = [IO.File]::ReadAllText("$PSScriptRoot/协作.ps1")
 foreach ($skill in Get-ChildItem -LiteralPath "$PSScriptRoot/skills" -Directory -Filter 'ljs-*') {
     $content = [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")
     foreach ($dir in $skillRoots) { $files["$dir/$($skill.Name)/SKILL.md"] = $content }
