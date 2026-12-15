@@ -1,0 +1,112 @@
+#requires -Version 7.3
+param([Parameter(Mandatory)][string]$Lab, [Parameter(Mandatory)][string]$Bundle)
+
+$ErrorActionPreference = 'Stop'
+$install = Join-Path $Bundle 'install.ps1'
+$target = Join-Path $Lab '入口与提醒'
+$profiles = '.claude/CLAUDE.md','.codex/AGENTS.md','.gemini/AGENTS.md','.dsh/AGENTS.md'
+$dev = [IO.File]::ReadAllText("$Bundle/skills/ljs-dev/SKILL.md")
+$backup = "$target/.ljs-dev/开发规范.md"
+$settings = "$target/.claude/settings.json"
+$helper = "$target/.ljs-dev/任务提醒.cjs"
+
+& $install -Destination $target
+if (Test-Path -LiteralPath $settings) { throw '常规安装不应启用新钩子' }
+$main = "$Bundle/skills/ljs-dev/SKILL.md"
+$badHome = Join-Path $Lab '不可加载'
+$invalid = $dev.Replace('name: ljs-dev', "name: ljs-dev`ndisable-model-invocation: true")
+try {
+    [IO.File]::WriteAllText($main, $invalid)
+    try {
+        & $install -Destination $badHome
+        throw '不应安装禁用自动调用的入口'
+    } catch {
+        if ($_.Exception.Message -notlike '开发技能缺失*') { throw }
+    }
+    if (Test-Path -LiteralPath $badHome) { throw '预检失败后不应写入用户目录' }
+} finally { [IO.File]::WriteAllText($main, $dev) }
+Write-Host '通过  自动调用被禁用时，安装在写入前停止'
+
+
+foreach ($path in $profiles) {
+    $entry = [IO.File]::ReadAllText("$target/$path")
+    if (!$entry.Contains('`ljs-dev`') -or !$entry.Contains('~/.ljs-dev/开发规范.md') -or $entry.Contains($dev.Trim())) {
+        throw "入口缺少开发指引或重复写入了整个开发技能 $path"
+    }
+}
+if ([IO.File]::ReadAllText($backup) -cne $dev) { throw '本机备用文件和技能不一致' }
+Write-Host '通过  四个入口只写触发指引，备用规范与开发技能同源'
+
+$missing = '.claude/skills/ljs-dev/SKILL.md'
+[IO.File]::Delete("$target/$missing")
+if ([IO.File]::ReadAllText($backup) -cne $dev -or @(& $install -Destination $target -Check) -notcontains $missing) {
+    throw '技能缺失时无法读备用文件或未报告修复计划'
+}
+& $install -Destination $target
+if ([IO.File]::ReadAllText("$target/$missing") -cne $dev) { throw '重装未修复开发技能' }
+[IO.File]::Delete($backup)
+& $install -Destination $target
+if ([IO.File]::ReadAllText($backup) -cne $dev) { throw '重装未修复备用规范' }
+Write-Host '通过  主入口缺失时仍可读备用规范，重装能分别修复两条路径'
+
+$before = '{"env":{"TEST_LABEL":"保留"},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"existing"}]}],"Stop":[]},"permissions":{"deny":["Read(.env)"]}}'
+[IO.File]::WriteAllText($settings, $before)
+$plan = @(& $install -Destination $target -ClaudeReminder on -Check)
+if ($plan -notcontains '.claude/settings.json' -or [IO.File]::ReadAllText($settings) -cne $before) { throw '提醒预览不符合预期' }
+& $install -Destination $target -ClaudeReminder on
+if (& $install -Destination $target -Check) { throw '重复安装产生多余变动' }
+$cfg = [IO.File]::ReadAllText($settings) | ConvertFrom-Json -AsHashtable
+$groups = $cfg.hooks.UserPromptSubmit
+if ($groups.Count -ne 2 -or $groups[0].hooks[0].command -ne 'existing') { throw '原提醒被覆盖或新增提醒重复' }
+$hook = $groups[1].hooks[0]
+if ($hook.args.Count -ne 1 -or [IO.Path]::GetFullPath($hook.args[0]) -ne [IO.Path]::GetFullPath($helper)) { throw '提醒未指向安装副本' }
+$node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+if ($hook.command -ne $node) { throw '提醒未使用安装时确认的 Node' }
+$prior = $env:LJS_COLLAB_WORKER
+try {
+    $env:LJS_COLLAB_WORKER = $null
+    $msg = '{"prompt":"不要回显样本A"}' | & $node $helper
+    if ($LASTEXITCODE -or !$msg -or $msg.Contains('样本A')) { throw '提醒缺失或包含用户原文' }
+    $other = '{"prompt":"另一种消息"}' | & $node $helper
+    if ($LASTEXITCODE -or $other -cne $msg) { throw '提醒不应按用户原文分支' }
+    $env:LJS_COLLAB_WORKER = 'test'
+    $output = '{}' | & $node $helper
+    if ($LASTEXITCODE -or $output) { throw '后台协作任务不应重复提醒' }
+} finally { $env:LJS_COLLAB_WORKER = $prior }
+Write-Host '通过  提醒只返回固定内容，重复安装不叠加，后台不重复注入'
+
+$cfg.env.TEST_LABEL = '手动调整'
+[IO.File]::WriteAllText($settings, ($cfg | ConvertTo-Json -Depth 20))
+& $install -Destination $target -ClaudeReminder off
+$after = [IO.File]::ReadAllText($settings) | ConvertFrom-Json -AsHashtable
+if ($after.hooks.UserPromptSubmit.Count -ne 1 -or $after.hooks.UserPromptSubmit[0].hooks[0].command -ne 'existing' -or
+    $after.env.TEST_LABEL -ne '手动调整' -or $after.permissions.deny[0] -ne 'Read(.env)' -or !$after.hooks.Contains('Stop')) {
+    throw '关闭提醒影响了用户原有设置'
+}
+& $install -Destination $target -ClaudeReminder on
+& $install -Destination $target -Remove
+if ((Test-Path -LiteralPath $helper) -or (Test-Path -LiteralPath $backup) -or
+    ([IO.File]::ReadAllText($settings) | ConvertFrom-Json -AsHashtable).hooks.UserPromptSubmit.Count -ne 1) { throw '撤回残留' }
+Write-Host '通过  关闭和撤回只移除自己的提醒及文件，保留既有设置和后续改动'
+
+$blank = Join-Path $Lab '未配置Claude'
+& $install -Destination $blank -ClaudeReminder on
+$auto = "$blank/.claude/settings.json"
+if (!(Test-Path -LiteralPath $auto)) { throw '未创建可选提醒' }
+$good = [IO.File]::ReadAllText($auto)
+$manual = $good.Replace('"timeout": 3', '"timeout": 7')
+if ($manual -ceq $good) { throw '没有找到待改的超时值' }
+[IO.File]::WriteAllText($auto,$manual)
+try {
+    & $install -Destination $blank -Remove
+    throw '未保留手改过的提醒'
+} catch {
+    if ($_.Exception.Message -notlike '以下文件有独立改动*') { throw }
+}
+if ([IO.File]::ReadAllText($auto) -cne $manual -or !(Test-Path -LiteralPath "$blank/.ljs-dev/开发规范.md")) {
+    throw '检测到冲突后仍发生了部分撤回'
+}
+[IO.File]::WriteAllText($auto,$good)
+& $install -Destination $blank -Remove
+if (Test-Path -LiteralPath $auto) { throw '本包新建的空设置文件残留' }
+Write-Host '通过  全新配置可撤回，手改过的提醒不会被覆盖'

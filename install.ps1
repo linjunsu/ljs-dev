@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$Destination = $HOME,
+    [ValidateSet('keep','on','off')][string]$ClaudeReminder = 'keep',
     [switch]$Check,
     [switch]$Remove
 )
@@ -14,14 +15,21 @@ $previous = if (Test-Path -LiteralPath $stateFile) {
     Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
 } else { @{} }
 
-# 全局正文随每个会话进入上下文。技能仅注册到各工具的用户目录。
+# 全局入口只做任务判断，完整开发规范按需加载。
 $entries = '.claude/CLAUDE.md','.codex/AGENTS.md','.gemini/AGENTS.md','.dsh/AGENTS.md'
 $skillRoots = '.claude/skills','.agents/skills','.gemini/config/skills'
 $rules = [IO.File]::ReadAllText("$PSScriptRoot/工程约束/开发规范.md").Trim()
 $prefs = [IO.File]::ReadAllText("$PSScriptRoot/个人偏好.md").Trim()
 $block = "<!-- ljs-dev:begin -->`n$rules`n`n$prefs`n<!-- ljs-dev:end -->`n"
 $files = [ordered]@{}
-foreach ($entry in $entries) { $files[$entry] = $block }
+$dev = [IO.File]::ReadAllText("$PSScriptRoot/skills/ljs-dev/SKILL.md")
+$parts = $dev -split '(?m)^---\r?$', 3
+if ($parts.Count -ne 3 -or $parts[1] -cnotmatch '(?m)^name: ljs-dev\r?$' -or
+    $parts[1] -notmatch '(?m)^description: \S' -or $parts[1] -match '(?m)^disable-model-invocation:\s*true' -or !$parts[2].Trim()) {
+    throw '开发技能缺失、为空或无法自动调用，未写入任何文件。'
+}
+$files['.ljs-dev/开发规范.md'] = $dev
+$files['.ljs-dev/任务提醒.cjs'] = [IO.File]::ReadAllText("$PSScriptRoot/工程约束/任务提醒.cjs")
 $files['.ljs-dev/协作.ps1'] = [IO.File]::ReadAllText("$PSScriptRoot/协作.ps1")
 foreach ($skill in Get-ChildItem -LiteralPath "$PSScriptRoot/skills" -Directory -Filter 'ljs-*') {
     $content = [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")
@@ -34,6 +42,9 @@ foreach ($guide in Get-ChildItem -LiteralPath "$PSScriptRoot/手册" -File) {
     if ($guide.Extension -ne '.md' -and $guide.Name -ne '并行计算图解.html') { continue }
     $files[".ljs-dev/手册/$($guide.Name)"] = [IO.File]::ReadAllText($guide.FullName)
 }
+
+# 启用时先放好技能和备用文件，最后切换全局指引。
+foreach ($entry in $entries) { $files[$entry] = $block }
 
 # 状态文件只保存本包上次提供的内容，用户自行编辑的部分不在替换范围内。
 $next = [ordered]@{}
@@ -76,6 +87,61 @@ foreach ($rel in $files.Keys) {
     if (!$Remove) { $next[$rel] = $wanted }
     if ($old -cne $new) {
         $changes[$rel] = @{ Original = $old; Exists = $exists; Text = $new }
+    }
+}
+
+# 只有明确开启过的用户才管理这一个提醒。安装记录不保存客户端的其他配置。
+$settingsRel = '.claude/settings.json'
+$priorHook = $previous[$settingsRel]
+$enable = !$Remove -and ($ClaudeReminder -eq 'on' -or ($ClaudeReminder -eq 'keep' -and $priorHook))
+if ($enable -or $priorHook) {
+    $path = Join-Path $root $settingsRel
+    $exists = Test-Path -LiteralPath $path
+    $old = if ($exists) { $utf8.GetString([IO.File]::ReadAllBytes($path)) } else { '' }
+    if ($exists) { $config = [Text.Json.Nodes.JsonNode]::Parse($old.TrimStart([char]0xfeff)) }
+    else { $config = [Text.Json.Nodes.JsonObject]::new() }
+    if ($config -isnot [Text.Json.Nodes.JsonObject]) { throw 'Claude 设置必须是 JSON 对象，未写入任何文件。' }
+    $newFile = if ($priorHook) { $priorHook.createdFile } else { !$exists }
+    $newHooks = if ($priorHook) { $priorHook.createdHooks } else { !$config.ContainsKey('hooks') }
+    if (!$config.ContainsKey('hooks')) { $config['hooks'] = [Text.Json.Nodes.JsonObject]::new() }
+    $hooks = $config['hooks']
+    if ($hooks -isnot [Text.Json.Nodes.JsonObject]) { throw 'Claude 的 hooks 不是对象，未写入任何文件。' }
+    $event = 'UserPromptSubmit'
+    $newEvent = if ($priorHook) { $priorHook.createdEvent } else { !$hooks.ContainsKey($event) }
+    if (!$hooks.ContainsKey($event)) { $hooks[$event] = [Text.Json.Nodes.JsonArray]::new() }
+    $groups = $hooks[$event]
+    if ($groups -isnot [Text.Json.Nodes.JsonArray]) { throw 'Claude 的消息钩子格式异常，未写入任何文件。' }
+
+    $hookPath = Join-Path $root '.ljs-dev/任务提醒.cjs'
+    $index = -1
+    for ($i = 0; $i -lt $groups.Count; $i++) {
+        $item = $groups[$i].ToJsonString()
+        if ($priorHook -and $item -ceq $priorHook.item -and $index -eq -1) { $index = $i }
+        elseif (($item | ConvertFrom-Json -AsHashtable).hooks.args -contains $hookPath) { $conflicts += $settingsRel }
+    }
+    if ($priorHook -and $index -lt 0 -and $exists) { $conflicts += $settingsRel }
+
+    $changed = $false
+    if ($enable) {
+        $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $entry = [ordered]@{hooks=@([ordered]@{type='command';command=$node;args=@($hookPath);timeout=3})}
+        $newGroup = [Text.Json.Nodes.JsonNode]::Parse(($entry | ConvertTo-Json -Depth 6 -Compress))
+        $item = $newGroup.ToJsonString()
+        if ($index -lt 0) { $groups.Add($newGroup); $changed = $true }
+        elseif ($priorHook.item -cne $item) { $groups[$index] = $newGroup; $changed = $true }
+        $next[$settingsRel] = @{item=$item;createdFile=$newFile;createdHooks=$newHooks;createdEvent=$newEvent}
+    } elseif ($index -ge 0) {
+        $groups.RemoveAt($index)
+        if ($newEvent -and !$groups.Count) { [void]$hooks.Remove($event) }
+        if ($newHooks -and !$hooks.Count) { [void]$config.Remove('hooks') }
+        $changed = $true
+    }
+    if ($changed) {
+        $jsonOptions = [Text.Json.JsonSerializerOptions]::new()
+        $jsonOptions.WriteIndented = $true
+        $jsonOptions.Encoder = [Text.Encodings.Web.JavaScriptEncoder]::UnsafeRelaxedJsonEscaping
+        $new = if ($newFile -and !$config.Count) { '' } else { $config.ToJsonString($jsonOptions) + "`n" }
+        $changes[$settingsRel] = @{ Original = $old; Exists = $exists; Text = $new }
     }
 }
 
