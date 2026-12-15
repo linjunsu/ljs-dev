@@ -62,6 +62,7 @@ $hook = $groups[1].hooks[0]
 if ($hook.args.Count -ne 1 -or [IO.Path]::GetFullPath($hook.args[0]) -ne [IO.Path]::GetFullPath($helper)) { throw '提醒未指向安装副本' }
 $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
 if ($hook.command -ne $node) { throw '提醒未使用安装时确认的 Node' }
+if ($hook.timeout -ne 10) { throw '提醒未给进程启动留出时间' }
 $prior = $env:LJS_COLLAB_WORKER
 try {
     $env:LJS_COLLAB_WORKER = $null
@@ -94,7 +95,7 @@ $blank = Join-Path $Lab '未配置Claude'
 $auto = "$blank/.claude/settings.json"
 if (!(Test-Path -LiteralPath $auto)) { throw '未创建可选提醒' }
 $good = [IO.File]::ReadAllText($auto)
-$manual = $good.Replace('"timeout": 3', '"timeout": 7')
+$manual = $good.Replace('"timeout": 10', '"timeout": 7')
 if ($manual -ceq $good) { throw '没有找到待改的超时值' }
 [IO.File]::WriteAllText($auto,$manual)
 try {

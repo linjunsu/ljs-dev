@@ -26,14 +26,33 @@ if ($inputText.Contains('未授权')) { [Console]::Error.WriteLine('Permission d
 $status = if ($inputText.Contains('发现差异')) { 'ISSUES' } else { 'PASS' }
 $answer = @{status=$status; result="独立结论-$cli"; evidence='样例 3，实际 7'} | ConvertTo-Json -Compress
 if ($inputText.Contains('模拟无证据答复')) { $answer = '{"status":"PASS","result":"做完了"}' }
+if ($inputText.Contains('说明文字')) {
+    [Console]::Error.WriteLine('工具不可用、限额、超时或权限不足时，应核对缺口。')
+    [Console]::Error.WriteLine('WARNING: optional helper unavailable: Access is denied.')
+    [Console]::Error.WriteLine('样例中包含 Permission denied，另一个示例写着拒绝访问。')
+}
+if ($inputText.Contains('缺少必需材料')) {
+    $answer = '{"status":"BLOCKED","result":"只能核实一条","evidence":"第二份材料不可读"}'
+}
 switch ($cli) {
     'codex' {
         if ($args -notcontains 'read-only') { exit 14 }
+        if ($args -contains '--json') {
+            '{"type":"turn.started"}'
+            if ($inputText.Contains('已补证')) {
+                '{"type":"item.completed","item":{"type":"command_execution","status":"failed","exit_code":1,"aggregated_output":"rg.exe 拒绝访问"}}'
+                '{"type":"item.completed","item":{"type":"command_execution","status":"completed","exit_code":0,"aggregated_output":"已从原文核实"}}'
+            }
+            if ($inputText.Contains('未授权')) { '{"type":"turn.failed","error":{"message":"Permission denied"}}' }
+            elseif (!$inputText.Contains('缺终态')) { '{"type":"turn.completed","usage":{}}' }
+        }
         [IO.File]::WriteAllText($args[[array]::IndexOf($args,'-o')+1], $answer)
     }
     'claude' {
         if ($args -notcontains 'dontAsk') { exit 15 }
-        @{type='result'; is_error=$false; result=$answer} | ConvertTo-Json -Compress
+        $reply = @{type='result'; is_error=$inputText.Contains('客户端失败'); result=$answer}
+        if ($inputText.Contains('已补证')) { $reply.permission_denials = @(@{tool_name='Grep'}) }
+        $reply | ConvertTo-Json -Depth 4 -Compress
     }
     'agy' {
         if ($args -notcontains '--sandbox') { exit 16 }
@@ -93,6 +112,64 @@ try {
     }
     Write-Host '通过  空结果、拒绝访问、缺证据和异常退出均保留缺口'
 
+    $r = Invoke-Sample @{lead='dsh'; mode='interrogate'; workers=@('codex','claude','agy'); brief='说明文字'}
+    if ($r.results.Count -ne 3 -or @($r.results | Where-Object status -ne PASS).Count) { throw '材料内容或可选组件告警不应改变交付状态' }
+    $r = Invoke-Sample @{lead='claude'; mode='interrogate'; brief='已补证，发现差异'} 1
+    if ($r.results[0].status -ne 'ISSUES' -or !$r.results[0].evidence -or $r.results[0].toolFailures -ne 1) { throw '补证后没有保留实际结果和工具失败记录' }
+    $r = Invoke-Sample @{lead='codex'; mode='interrogate'; brief='已补证'}
+    if ($r.results[0].status -ne 'PASS' -or $r.results[0].toolFailures -ne 1) { throw '未保留工具拒绝次数' }
+    $r = Invoke-Sample @{lead='codex'; mode='interrogate'; brief='客户端失败'} 2
+    if ($r.results[0].status -ne 'BLOCKED') { throw '客户端失败后不应使用答复' }
+    Write-Host '通过  三种客户端的说明文字、可选组件告警和已补证的工具错误不会误拦报告'
+
+    $r = Invoke-Sample @{lead='claude'; mode='interrogate'; brief='缺终态'} 2
+    if ($r.results[0].status -ne 'BLOCKED') { throw '半途停止后不能采信剩余文件' }
+    $r = Invoke-Sample @{lead='claude'; mode='interrogate'; brief='缺少必需材料'} 2
+    if ($r.results[0].status -ne 'BLOCKED' -or $r.results[0].evidence -ne '第二份材料不可读') { throw '丢失了未完成原因' }
+    Write-Host '通过  缺少完成事件不放行，明确受阻时保留可复核的部分证据'
+
+    $root = Split-Path -Parent $Runner
+    $main = Join-Path (Split-Path -Parent $root) '.agents/skills/ljs-dev/SKILL.md'
+    $copy = Join-Path $root '开发规范.md'
+    $rules = [IO.File]::ReadAllText($main)
+    $draft = @{lead='claude'; mode='swarm'; brief='比较订单处理方式'; slices=@{codex='提供函数草案'; agy='检查文字'}; codeWorkers=@('codex')}
+    $r = Invoke-Sample $draft
+    $job = [IO.File]::ReadAllText("$tools/codex.txt")
+    if (!$job.Contains($rules.Trim()) -or $job.IndexOf($rules.Trim()) -ge $job.IndexOf('提供函数草案') -or
+        [IO.File]::ReadAllText("$tools/agy.txt").Contains($rules.Trim()) -or
+        ($r.results | Where-Object worker -eq codex).devRules -ne 'skill') { throw '开发规范须在任务前提供且仅给需要代码的助手' }
+    Write-Host '通过  代码草案先收到开发规范，普通分工不带整套规则'
+    $all = @('claude','codex','agy')
+    $plan = @{lead='dsh'; mode='interrogate'; workers=$all; codeWorkers=$all; brief='三个独立的代码草案'}
+    [IO.File]::WriteAllText($previewFile, ($plan | ConvertTo-Json))
+    $preview = (& $Runner -Plan $previewFile -Preview) | ConvertFrom-Json
+    if (($preview.codeWorkers -join ',') -ne ($all -join ',')) { throw '预览漏掉代码分工' }
+    $r = Invoke-Sample $plan
+    foreach ($who in $all) {
+        $prompt = [IO.File]::ReadAllText("$tools/$who.txt")
+        if (($r.results | Where-Object worker -eq $who).devRules -ne 'skill' -or !$prompt.Contains($rules.Trim()) -or
+            $prompt.Contains('<!-- ljs-dev:begin -->')) { throw "开发规范或分工范围错误 $who" }
+    }
+    Write-Host '通过  三种命令行收到同源规范，未附带全局用户配置'
+
+    try {
+        [IO.File]::Delete($main)
+        $r = Invoke-Sample $draft
+        if (($r.results | Where-Object worker -eq codex).devRules -ne 'backup' -or
+            ![IO.File]::ReadAllText("$tools/codex.txt").Contains($rules.Trim())) { throw '未使用经核对的备用规范' }
+        [IO.File]::WriteAllText($main,'不同来源的同名技能')
+        [IO.File]::Delete($copy)
+        [IO.File]::Delete("$tools/codex.txt")
+        $r = Invoke-Sample $draft 2
+        if (($r.results | Where-Object worker -eq codex).status -ne 'BLOCKED' -or
+            ($r.results | Where-Object worker -eq agy).status -ne 'PASS' -or
+            (Test-Path -LiteralPath "$tools/codex.txt")) { throw '规范不可用时启动了代码任务或拦住了无关任务' }
+    } finally {
+        [IO.File]::WriteAllText($main,$rules)
+        [IO.File]::WriteAllText($copy,$rules)
+    }
+    Write-Host '通过  备用文件可用时继续，两处都不可用只拦对应分工'
+
     $r = Invoke-Sample @{lead='claude'; mode='interrogate'; brief='故意超时'; timeoutSeconds=2} 2
     if ($r.results[0].status -ne 'BLOCKED' -or $r.results[0].reason -notmatch '超时') { throw '超时未被识别' }
     Write-Host '通过  超时终止本次子进程并报告原因'
@@ -100,11 +177,13 @@ try {
     foreach ($bad in @(
         @{lead='claude'; mode='swarm'; brief='自调用'; slices=@{claude='不应执行'}},
         @{lead='codex'; mode='arena'; brief='评委重复'; workers=@('agy','claude'); judge='agy'; criteria='测试'},
+        @{lead='claude'; mode='interrogate'; brief='无关助手'; workers=@('agy'); codeWorkers=@('codex')},
+        @{lead='claude'; mode='interrogate'; brief='分工格式'; workers=@('codex'); codeWorkers='codex'},
         @{lead='claude'; mode='interrogate'; brief='循环派单'}
     )) {
         if ($bad.brief -eq '循环派单') { $env:LJS_COLLAB_WORKER = 'codex' }
         $rejected=$false
-        try { $null=Invoke-Sample $bad } catch { $rejected=($_.Exception.Message -match '自身|评委|再次派单') }
+        try { $null=Invoke-Sample $bad } catch { $rejected=($_.Exception.Message -match '自身|评委|再次派单|codeWorkers') }
         if (!$rejected) { throw "没有拦住 $($bad.brief)" }
     }
     Write-Host '通过  拦截自调用、评委兼任选手与递归派单'
