@@ -124,7 +124,7 @@ if ($enable -or $priorHook) {
     $changed = $false
     if ($enable) {
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        $entry = [ordered]@{hooks=@([ordered]@{type='command';command=$node;args=@($hookPath);timeout=3})}
+        $entry = [ordered]@{hooks=@([ordered]@{type='command';command=$node;args=@($hookPath);timeout=10})}
         $newGroup = [Text.Json.Nodes.JsonNode]::Parse(($entry | ConvertTo-Json -Depth 6 -Compress))
         $item = $newGroup.ToJsonString()
         if ($index -lt 0) { $groups.Add($newGroup); $changed = $true }
