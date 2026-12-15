@@ -69,6 +69,8 @@ try {
     }
     Write-Host '通过  重复打包、解压和离线说明页内容一致'
 
+    & "$bundle/测试/开发入口.ps1" -Lab $lab -Bundle $bundle
+
     $profileDir = Join-Path $lab '新电脑'
     $entries = '.claude/CLAUDE.md','.codex/AGENTS.md','.gemini/AGENTS.md','.dsh/AGENTS.md'
     $plan = & $install -Destination $profileDir -Check
@@ -105,7 +107,7 @@ try {
     if ($EslintCli) {
         Push-Location -LiteralPath $lab
         try {
-            node $EslintCli --max-warnings 0 --rule 'no-unused-vars:error' --rule 'no-undef:error' $installedChecks "$bundle/测试/界面验收.mjs"
+            node $EslintCli --max-warnings 0 --rule 'no-unused-vars:error' --rule 'no-undef:error' --global process "$bundle/工程约束/任务提醒.cjs" $installedChecks "$bundle/测试/界面验收.mjs"
             if ($LASTEXITCODE) { throw '界面检查工具未通过 Lint' }
             Write-Host '通过  界面工具及浏览器用例的静态检查'
         } finally { Pop-Location }
