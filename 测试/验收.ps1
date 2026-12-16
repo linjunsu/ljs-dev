@@ -95,25 +95,31 @@ try {
     }
     Write-Host '通过  四个入口引用的技能均可从安装目录读取'
     $checks = 'ljs-design/scripts/page-checks.mjs'
-    foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
-        if ([IO.File]::ReadAllText("$profileDir/$folder/$checks") -cne [IO.File]::ReadAllText("$repo/skills/$checks")) {
-            throw "界面检查脚本与源码不同 $folder"
+    $transitions = 'ljs-verify/scripts/check-transitions.mjs'
+    foreach ($tool in $checks,$transitions) {
+        foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
+            if ([IO.File]::ReadAllText("$profileDir/$folder/$tool") -cne [IO.File]::ReadAllText("$repo/skills/$tool")) {
+                throw "技能工具与源码不同 $folder/$tool"
+            }
         }
+        node --check "$profileDir/.agents/skills/$tool"
+        if ($LASTEXITCODE) { throw "技能工具语法错误 $tool" }
     }
     $installedChecks = "$profileDir/.agents/skills/$checks"
-    node --check $installedChecks
-    if ($LASTEXITCODE) { throw '界面检查脚本语法错误' }
-    Write-Host '通过  三个技能目录中的界面检查脚本与源码一致'
+    $installedTransitions = "$profileDir/.agents/skills/$transitions"
+    Write-Host '通过  三个技能目录中的界面和遍历工具与源码一致'
+    node "$bundle/测试/状态遍历.mjs" $installedTransitions
+    if ($LASTEXITCODE) { throw '状态遍历与失败路径验证未通过' }
     if ($EslintCli) {
         Push-Location -LiteralPath $lab
         try {
-            node $EslintCli --max-warnings 0 --rule 'no-unused-vars:error' --rule 'no-undef:error' --global process "$bundle/工程约束/任务提醒.cjs" $installedChecks "$bundle/测试/界面验收.mjs"
-            if ($LASTEXITCODE) { throw '界面检查工具未通过 Lint' }
-            Write-Host '通过  界面工具及浏览器用例的静态检查'
+            node $EslintCli --max-warnings 0 --rule 'no-unused-vars:error' --rule 'no-undef:error' --global process "$bundle/工程约束/任务提醒.cjs" $installedChecks "$bundle/测试/界面验收.mjs" $installedTransitions "$bundle/测试/状态遍历.mjs"
+            if ($LASTEXITCODE) { throw '技能工具未通过 Lint' }
+            Write-Host '通过  界面与遍历工具及用例的静态检查'
         } finally { Pop-Location }
     }
     if ($PlaywrightRoot) {
-        node "$bundle/测试/界面验收.mjs" $installedChecks $PlaywrightRoot
+        node "$bundle/测试/界面验收.mjs" $installedChecks $PlaywrightRoot $installedTransitions
         if ($LASTEXITCODE) { throw '浏览器中的产品界面正反例未通过' }
     } else {
         Write-Host '未运行  传入 -PlaywrightRoot 指向装有 playwright 的目录，执行浏览器正反例'
@@ -172,7 +178,9 @@ try {
     }
     if (Test-Path -LiteralPath $edited) { throw '撤回后有技能残留' }
     foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
-        if (Test-Path -LiteralPath "$existing/$folder/$checks") { throw "撤回后有界面工具残留 $folder" }
+        foreach ($tool in $checks,$transitions) {
+            if (Test-Path -LiteralPath "$existing/$folder/$tool") { throw "撤回后有技能工具残留 $folder/$tool" }
+        }
     }
     if (Test-Path -LiteralPath "$existing/.ljs-dev/协作.ps1") { throw '撤回后有协作程序残留' }
     if (Test-Path -LiteralPath "$existing/.ljs-dev/手册/并行计算图解.html") { throw '撤回后有图解残留' }

@@ -49,6 +49,64 @@ try {
   await show('<button>查看详情</button><button>查看详情</button>')
   await checkProductPage(page, { notes: '.guide' })
   console.log('通过  只核对选定的可选说明，保留控件标签、风险提示和重复操作')
+  const { checkTransitions } = await import(pathToFileURL(process.argv[4]).href)
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:02Z'))
+  await show(`
+    <style>body{margin:0}button{width:100px;height:60px}</style>
+    <button>甲</button><button>乙</button><output>甲</output>
+    <script>
+      let timer
+      const panel = document.querySelector('output')
+      for (const btn of document.querySelectorAll('button')) {
+        btn.onmouseenter = () => {
+          timer = setTimeout(() => { panel.textContent = btn.textContent }, window.delay)
+        }
+        btn.onmouseleave = () => { if (window.cancelOnLeave) clearTimeout(timer) }
+      }
+      window.startCase = (delay, cancel) => {
+        clearTimeout(timer)
+        panel.textContent = '甲'
+        window.delay = delay
+        window.cancelOnLeave = cancel
+      }
+    </script>
+  `)
+  const current = () => page.locator('output').textContent()
+  const away = () => page.mouse.move(400, 150)
+  const runPanel = (delay, cancel) => checkTransitions({
+    initial: '甲',
+    actions: ['移到甲', '移到乙', '掠过另一项'],
+    table: {
+      甲: { 移到甲: '甲', 移到乙: '乙', 掠过另一项: '甲' },
+      乙: { 移到甲: '甲', 移到乙: '乙', 掠过另一项: '乙' },
+    },
+    sequences: [['移到乙', '掠过另一项', '移到甲']],
+    async reset() {
+      await away()
+      await page.evaluate(([ms, shouldCancel]) => globalThis.startCase(ms, shouldCancel), [delay, cancel])
+      return current()
+    },
+    async act(action) {
+      const before = await current()
+      await away()
+      const target = action === '掠过另一项' ? (before === '甲' ? '乙' : '甲') : action.at(-1)
+      await page.mouse.move(target === '甲' ? 50 : 150, 30)
+      await page.clock.runFor(149)
+      assert.equal(await current(), before, '未到约定时间就切换')
+      if (action === '掠过另一项') await away()
+      await page.clock.runFor(1)
+      const atLimit = await current()
+      await page.clock.runFor(1)
+      assert.equal(await current(), atLimit, '阈值过后又跳变')
+      return atLimit
+    },
+  })
+  assert.equal((await runPanel(150, true)).transitions, 6)
+  await assert.rejects(runPanel(10000, true), /移到乙，预期 乙，实际 甲/)
+  await assert.rejects(runPanel(149, true), /未到约定时间就切换/)
+  await assert.rejects(runPanel(150, false), /掠过另一项，预期 甲，实际 乙/)
+  console.log('通过  浏览器实际移入与折返，验证 149、150、151 毫秒并拦截提前、延后和未取消')
 } finally {
   await browser.close()
 }
