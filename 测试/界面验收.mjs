@@ -7,7 +7,7 @@ import process from 'node:process'
 import console from 'node:console'
 
 const [modulePath, playwrightRoot] = process.argv.slice(2)
-const { checkProductPage } = await import(pathToFileURL(modulePath).href)
+const { checkProductPage, checkExplainHtml } = await import(pathToFileURL(modulePath).href)
 const { chromium } = createRequire(resolve(playwrightRoot, 'package.json'))('playwright')
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true })
 try {
@@ -107,6 +107,56 @@ try {
   await assert.rejects(runPanel(149, true), /未到约定时间就切换/)
   await assert.rejects(runPanel(150, false), /掠过另一项，预期 甲，实际 乙/)
   console.log('通过  浏览器实际移入与折返，验证 149、150、151 毫秒并拦截提前、延后和未取消')
+
+  const makePng = (fill) => page.evaluate((color) => {
+    const c = globalThis.document.createElement('canvas')
+    c.width = 240
+    c.height = 140
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 240, 140)
+    return c.toDataURL('image/png')
+  }, fill)
+  const shotA = await makePng('#dbe8fb')
+  const shotB = await makePng('#dff3e8')
+  const tinyIcon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const svgImg = 'data:image/svg+xml;base64,' + globalThis.Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="160"><rect width="300" height="160" fill="#eef"/></svg>').toString('base64')
+
+  // 零图反例（仅 SVG 示意图）、仅小图标反例、仅 SVG img 反例必须被默认拦下
+  await show('<style>body{font-size:17px}</style><h1>效果说明</h1><svg width="320" height="160"><rect width="320" height="160" fill="#eef"/></svg>')
+  await assert.rejects(checkExplainHtml(page), /缺少可见实拍截图/)
+  await show(`<style>body{font-size:17px}</style><img src="${tinyIcon}" width="24" height="24" alt="小图标">`)
+  await assert.rejects(checkExplainHtml(page), /缺少可见实拍截图/)
+  await show(`<style>body{font-size:17px}</style><img src="${svgImg}" width="300" height="160" alt="示意图">`)
+  await assert.rejects(checkExplainHtml(page), /缺少可见实拍截图/)
+
+  // 纯数据/无界面页显式例外放行
+  await show('<style>body{font-size:17px}</style><h1>纯后端数据对比</h1><svg width="320" height="120"><rect width="200" height="24" fill="#315fb2"/></svg>')
+  const pureData = await checkExplainHtml(page, { requireScreenshots: false })
+  assert.equal(pureData.screenshotCount, 0)
+
+  // 单边实图与正常双边实图放行
+  await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="单边实拍">`)
+  const singleShot = await checkExplainHtml(page)
+  assert.equal(singleShot.screenshotCount, 1)
+
+  await show(`<style>body{font-size:17px}</style><img class="old" src="${shotA}" alt="旧"><img class="new" src="${shotB}" alt="新"><p class="cap">旧版表头露边</p><p class="cap">新版表头对齐</p>`)
+  const okExplain = await checkExplainHtml(page, { pairs: [{ before: '.old', after: '.new' }], captions: '.cap', forbiddenText: ['耗时减少'] })
+  assert.equal(okExplain.screenshotCount, 2)
+
+  // 外链图、同图误配、重复解说、过小小字、误标必须拦截；允许显式基准对照 allowSame
+  await show(`<style>body{font-size:17px}</style><img class="old" src="https://example.invalid/a.png" alt="外链">`)
+  await assert.rejects(checkExplainHtml(page), /未内嵌/)
+  await show(`<style>body{font-size:17px}</style><img class="old" src="${shotA}" alt="旧"><img class="new" src="${shotA}" alt="新">`)
+  await assert.rejects(checkExplainHtml(page, { pairs: [{ before: '.old', after: '.new' }] }), /同一张图/)
+  await checkExplainHtml(page, { pairs: [{ before: '.old', after: '.new', allowSame: true }] })
+  await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="实拍"><p class="cap">重复说明</p><p class="cap">重复说明</p>`)
+  await assert.rejects(checkExplainHtml(page, { captions: '.cap' }), /重复/)
+  await show(`<style>body{font-size:17px}.tiny{font-size:11px}</style><img src="${shotA}" alt="实拍"><p class="tiny">过小小字</p>`)
+  await assert.rejects(checkExplainHtml(page), /字号小于 14px/)
+  await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="实拍"><p>首屏耗时减少 78%</p>`)
+  await assert.rejects(checkExplainHtml(page, { forbiddenText: ['耗时减少'] }), /误标/)
+  console.log('通过  独立效果说明 HTML 核对可拦截零实图、仅 SVG/小图标、外链图、同图误配、重复解说、过小小字与误标，放行单边/双边实图与纯数据例外')
 } finally {
   await browser.close()
 }

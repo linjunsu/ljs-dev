@@ -1,4 +1,4 @@
-#requires -Version 7.3
+﻿#requires -Version 7.3
 param([Parameter(Mandatory)][string]$Lab, [Parameter(Mandatory)][string]$Bundle)
 
 $ErrorActionPreference = 'Stop'
@@ -113,3 +113,23 @@ if ([IO.File]::ReadAllText($auto) -cne $manual -or !(Test-Path -LiteralPath "$bl
 & $install -Destination $blank -Remove
 if (Test-Path -LiteralPath $auto) { throw '本包新建的空设置文件残留' }
 Write-Host '通过  全新配置可撤回，手改过的提醒不会被覆盖'
+
+$entryText = [IO.File]::ReadAllText("$Bundle/工程约束/开发规范.md")
+$prefsText = [IO.File]::ReadAllText("$Bundle/个人偏好.md")
+$designText = [IO.File]::ReadAllText("$Bundle/skills/ljs-design/SKILL.md")
+$visualSpecText = [IO.File]::ReadAllText("$Bundle/手册/HTML页面视觉规范.md")
+foreach ($doc in @(
+    @('编程入口', $entryText),
+    @('个人偏好', $prefsText),
+    @('ljs-design', $designText),
+    @('HTML页面视觉规范', $visualSpecText)
+)) {
+    $label, $body = $doc
+    if (!$body.Contains('背景') -or !$body.Contains('本地复现') -or !$body.Contains('代码体积')) {
+        throw "$label 缺少效果说明「背景」、来源区分（本地复现）或禁止将代码体积说成耗时的约束"
+    }
+    if (!$body.Contains('不强套统一版式') -and !$body.Contains('不强制统一版式') -and !$body.Contains('不强制所有页面')) {
+        throw "$label 缺少不强制所有页面套用同一版式的边界约束"
+    }
+}
+Write-Host '通过  界面效果说明实拍证据与精简文案规则断言全部命中'
