@@ -22,19 +22,21 @@ $rules = [IO.File]::ReadAllText("$PSScriptRoot/工程约束/开发规范.md").Tr
 $prefs = [IO.File]::ReadAllText("$PSScriptRoot/个人偏好.md").Trim()
 $block = "<!-- ljs-dev:begin -->`n$rules`n`n$prefs`n<!-- ljs-dev:end -->`n"
 $files = [ordered]@{}
-$dev = [IO.File]::ReadAllText("$PSScriptRoot/skills/ljs-dev/SKILL.md")
-$parts = $dev -split '(?m)^---\r?$', 3
-if ($parts.Count -ne 3 -or $parts[1] -cnotmatch '(?m)^name: ljs-dev\r?$' -or
-    $parts[1] -notmatch '(?m)^description: \S' -or $parts[1] -match '(?m)^disable-model-invocation:\s*true' -or !$parts[2].Trim()) {
-    throw '开发技能缺失、为空或无法自动调用，未写入任何文件。'
-}
-$files['.ljs-dev/开发规范.md'] = $dev
 $files['.ljs-dev/任务提醒.cjs'] = [IO.File]::ReadAllText("$PSScriptRoot/工程约束/任务提醒.cjs")
 $files['.ljs-dev/协作.ps1'] = [IO.File]::ReadAllText("$PSScriptRoot/协作.ps1")
 foreach ($skill in Get-ChildItem -LiteralPath "$PSScriptRoot/skills" -Directory -Filter 'ljs-*') {
     $content = [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")
     foreach ($dir in $skillRoots) { $files["$dir/$($skill.Name)/SKILL.md"] = $content }
 }
+foreach ($name in 'ljs-dev','ljs-verify') {
+    $content = $files[".agents/skills/$name/SKILL.md"]
+    $parts = $content -split '(?m)^---\r?$', 3
+    if ($parts.Count -ne 3 -or $parts[1] -cnotmatch "(?m)^name: $name\r?$" -or
+        $parts[1] -notmatch '(?m)^description: \S' -or $parts[1] -match '(?m)^disable-model-invocation:[ \t]*true\b' -or !$parts[2].Trim()) {
+        throw "开发技能缺失、为空或无法自动调用（$name），未写入任何文件。"
+    }
+}
+$files['.ljs-dev/开发规范.md'] = $files['.agents/skills/ljs-dev/SKILL.md']
 foreach ($helper in 'ljs-design/scripts/page-checks.mjs','ljs-verify/scripts/check-transitions.mjs') {
     $source = [IO.File]::ReadAllText("$PSScriptRoot/skills/$helper")
     foreach ($dir in $skillRoots) { $files["$dir/$helper"] = $source }

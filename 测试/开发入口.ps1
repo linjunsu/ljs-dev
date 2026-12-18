@@ -12,21 +12,23 @@ $helper = "$target/.ljs-dev/任务提醒.cjs"
 
 & $install -Destination $target
 if (Test-Path -LiteralPath $settings) { throw '常规安装不应启用新钩子' }
-$main = "$Bundle/skills/ljs-dev/SKILL.md"
 $badHome = Join-Path $Lab '不可加载'
-$invalid = $dev.Replace('name: ljs-dev', "name: ljs-dev`ndisable-model-invocation: true")
-try {
-    [IO.File]::WriteAllText($main, $invalid)
+foreach ($name in 'ljs-dev','ljs-verify') {
+    $main = "$Bundle/skills/$name/SKILL.md"
+    $original = [IO.File]::ReadAllText($main)
+    $invalid = $original.Replace("name: $name", "name: $name`ndisable-model-invocation: true")
     try {
-        & $install -Destination $badHome
-        throw '不应安装禁用自动调用的入口'
-    } catch {
-        if ($_.Exception.Message -notlike '开发技能缺失*') { throw }
-    }
-    if (Test-Path -LiteralPath $badHome) { throw '预检失败后不应写入用户目录' }
-} finally { [IO.File]::WriteAllText($main, $dev) }
-Write-Host '通过  自动调用被禁用时，安装在写入前停止'
-
+        [IO.File]::WriteAllText($main, $invalid)
+        try {
+            & $install -Destination $badHome
+            throw "不应安装被禁用的 $name"
+        } catch {
+            if ($_.Exception.Message -notlike '开发技能缺失*') { throw }
+        }
+        if (Test-Path -LiteralPath $badHome) { throw '预检失败后不应写入用户目录' }
+    } finally { [IO.File]::WriteAllText($main, $original) }
+}
+Write-Host '通过  开发或验证技能禁止自动调用时，在写入前停止'
 
 foreach ($path in $profiles) {
     $entry = [IO.File]::ReadAllText("$target/$path")
