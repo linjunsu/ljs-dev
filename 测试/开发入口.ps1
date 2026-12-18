@@ -131,5 +131,11 @@ foreach ($doc in @(
     if (!$body.Contains('不强套统一版式') -and !$body.Contains('不强制统一版式') -and !$body.Contains('不强制所有页面')) {
         throw "$label 缺少不强制所有页面套用同一版式的边界约束"
     }
+    if (!$body.Contains('1440×900') -or !$body.Contains('裁切')) {
+        throw "$label 缺少局部裁切或 1440×900 成品目检约束"
+    }
 }
-Write-Host '通过  界面效果说明实拍证据与精简文案规则断言全部命中'
+if (!$visualSpecText.Contains('.callout, .note-bar { max-width: none; }') -or $visualSpecText.Contains('超过四节的长页可用 220px')) {
+    throw 'HTML页面视觉规范 尚未修复 callout max-width 截断或 4 节即开 220px 左侧目录的源头模板坑'
+}
+Write-Host '通过  界面效果说明工艺规范与模板修复断言全部命中'
