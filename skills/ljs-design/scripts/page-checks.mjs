@@ -48,3 +48,93 @@ export async function checkProductPage(page, { first = [], cards, compareTo, not
   }
   return snapshot
 }
+
+// 核对独立效果说明 / 版本对比 HTML：正文实拍截图、离线内嵌图、最小字号、无横向溢出、重复说明、禁词与前后图错配。
+// 默认要求正文至少有 1 张可见的真实截图（允许单边实图，拒绝零图、仅 SVG 示意图或小图标顶替）；纯数据/无界面页显式传 requireScreenshots: false。
+export async function checkExplainHtml(page, {
+  minFontPx = 14,
+  requireEmbeddedImages = true,
+  requireScreenshots = true,
+  minScreenshotWidth = 120,
+  minScreenshotHeight = 80,
+  pairs = [],
+  captions,
+  forbiddenText = [],
+} = {}) {
+  const report = await page.evaluate(({
+    minFontPx,
+    requireEmbeddedImages,
+    requireScreenshots,
+    minScreenshotWidth,
+    minScreenshotHeight,
+    pairs,
+    captions,
+    forbiddenText,
+  }) => {
+    const { document, innerWidth, getComputedStyle } = globalThis
+    const visible = (el) => el && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && el.getClientRects().length > 0
+    const overflow = document.documentElement.scrollWidth - innerWidth
+    if (overflow > 0) throw new Error('页面存在横向溢出 ' + overflow + 'px')
+
+    const imgs = [...document.querySelectorAll('img')].filter(visible)
+    let screenshotCount = 0
+    for (const img of imgs) {
+      const src = img.getAttribute('src') || ''
+      if (requireEmbeddedImages && !src.startsWith('data:image/')) {
+        throw new Error('图片未内嵌为 data:image/，离线将失效：' + src.slice(0, 60))
+      }
+      if (!img.complete || img.naturalWidth === 0) {
+        throw new Error('可见图片加载失败或尺寸为 0：' + (img.alt || src.slice(0, 40)))
+      }
+      const isSvgImg = /^data:image\/svg\+xml/i.test(src) || /\.svg(?:$|\?)/i.test(src)
+      const rect = img.getBoundingClientRect()
+      if (!isSvgImg && img.naturalWidth >= minScreenshotWidth && img.naturalHeight >= minScreenshotHeight && rect.width >= minScreenshotWidth && rect.height >= minScreenshotHeight) {
+        screenshotCount += 1
+      }
+    }
+
+    if (requireScreenshots && screenshotCount === 0) {
+      const svgCount = [...document.querySelectorAll('svg')].filter(visible).length
+      throw new Error(
+        '正文缺少可见实拍截图（检测到可见 img ' + imgs.length + ' 张、SVG ' + svgCount + ' 幅；不能仅用 SVG 示意图或小图标顶替；纯数据/无界面页请显式传 requireScreenshots: false）'
+      )
+    }
+
+    for (const el of document.querySelectorAll('body *')) {
+      if (!visible(el)) continue
+      const text = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent.trim()).join('')
+      if (!text) continue
+      const px = parseFloat(getComputedStyle(el).fontSize)
+      if (px < minFontPx) throw new Error('可见文字字号小于 ' + minFontPx + 'px（实际 ' + px + 'px）：' + text.slice(0, 20))
+    }
+
+    for (const pair of pairs) {
+      const b = document.querySelector(pair.before)
+      const a = document.querySelector(pair.after)
+      if (!visible(b) || !visible(a)) throw new Error('前后对照漏图：' + pair.before + ' / ' + pair.after)
+      const bSrc = b.getAttribute('src') || ''
+      const aSrc = a.getAttribute('src') || ''
+      if (!pair.allowSame && bSrc === aSrc) {
+        throw new Error('前后对照误配为同一张图（非基准对照请勿复用同图）：' + pair.before)
+      }
+    }
+
+    const capTexts = captions
+      ? [...document.querySelectorAll(captions)].filter(visible).map(el => el.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean)
+      : []
+    const seen = new Set()
+    for (const t of capTexts) {
+      if (seen.has(t)) throw new Error('图注或说明重复：' + t.slice(0, 30))
+      seen.add(t)
+    }
+
+    const bodyText = document.body.innerText
+    for (const word of forbiddenText) {
+      if (word && bodyText.includes(word)) throw new Error('正文包含误标或禁用表述：' + word)
+    }
+
+    return { imgCount: imgs.length, screenshotCount, pairCount: pairs.length, captionCount: capTexts.length }
+  }, { minFontPx, requireEmbeddedImages, requireScreenshots, minScreenshotWidth, minScreenshotHeight, pairs, captions, forbiddenText })
+
+  return report
+}
