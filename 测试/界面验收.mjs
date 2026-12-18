@@ -154,9 +154,27 @@ try {
   await assert.rejects(checkExplainHtml(page, { captions: '.cap' }), /重复/)
   await show(`<style>body{font-size:17px}.tiny{font-size:11px}</style><img src="${shotA}" alt="实拍"><p class="tiny">过小小字</p>`)
   await assert.rejects(checkExplainHtml(page), /字号小于 14px/)
+  await show(`<style>body{font-size:17px}.meta{font-size:14px}.meta code{font-size:0.96em}</style><img src="${shotA}" alt="实拍"><p class="meta">版本 <code>2026.12.18</code></p>`)
+  await checkExplainHtml(page)
   await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="实拍"><p>首屏耗时减少 78%</p>`)
   await assert.rejects(checkExplainHtml(page, { forbiddenText: ['耗时减少'] }), /误标/)
-  console.log('通过  独立效果说明 HTML 核对可拦截零实图、仅 SVG/小图标、外链图、同图误配、重复解说、过小小字与误标，放行单边/双边实图与纯数据例外')
+
+  // 按证据识别包体当耗时，放行带实测时间单位的正常表述
+  await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="实拍"><p>首屏代码从 2382 KB 降到 19.5 KB，加载时间减少 99%。</p>`)
+  await assert.rejects(checkExplainHtml(page), /包体积降幅写成耗时/)
+  await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="实拍"><p>首屏代码从 2382 KB 降到 19.5 KB，FCP 从 1200ms 降到 420ms，加载时间减少 65%。</p>`)
+  await checkExplainHtml(page)
+
+  // 客观布局硬伤：p { max-width: 40em } 截断带底色/边框说明条须拦截；普通段落、居中卡片、max-width:none 放行
+  await show(`<style>body{font-size:17px;margin:0}.card{width:1200px;background:#fff;padding:24px}p{max-width:40em}.callout{background:#edf2f8;border:1px solid #dce5f0;padding:12px 16px}.wide{width:100%;height:160px;background:#f8fafc}</style><section class="card"><p class="callout">背景说明被 40em 意外截断在半截</p><div class="wide"><img src="${shotA}" alt="实拍"></div></section>`)
+  await assert.rejects(checkExplainHtml(page), /max-width 截断/)
+  await show(`<style>body{font-size:17px;margin:0}.card{width:1200px;background:#fff;padding:24px}p{max-width:40em}.wide{width:100%;height:160px;background:#f8fafc}</style><section class="card"><p>普通无底色无边框段落允许 40em 限制行长</p><div class="wide"><img src="${shotA}" alt="实拍"></div></section>`)
+  await checkExplainHtml(page)
+  await show(`<style>body{font-size:17px;margin:0}.card{width:1200px;background:#fff;padding:24px}.centered{max-width:720px;margin:0 auto;background:#edf2f8;padding:12px}.wide{width:100%;height:160px;background:#f8fafc}</style><section class="card"><div class="centered">刻意居中的说明块不误杀</div><div class="wide"><img src="${shotA}" alt="实拍"></div></section>`)
+  await checkExplainHtml(page)
+  await show(`<style>body{font-size:17px;margin:0}.card{width:1200px;background:#fff;padding:24px}p{max-width:40em}.callout{max-width:none;background:#edf2f8;border:1px solid #dce5f0;padding:12px 16px}.wide{width:100%;height:160px;background:#f8fafc}</style><section class="card"><p class="callout">显式 max-width:none 后铺满容器</p><div class="wide"><img src="${shotA}" alt="实拍"></div></section>`)
+  await checkExplainHtml(page)
+  console.log('通过  独立效果说明 HTML 核对可拦截零实图、仅 SVG/小图标、外链图、同图误配、重复解说、过小小字、包体当耗时与说明条被 max-width 截断，放行单边/双边实图、纯数据例外与正常布局')
 } finally {
   await browser.close()
 }

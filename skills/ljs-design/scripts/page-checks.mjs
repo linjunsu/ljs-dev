@@ -49,7 +49,27 @@ export async function checkProductPage(page, { first = [], cards, compareTo, not
   return snapshot
 }
 
-// 核对独立效果说明 / 版本对比 HTML：正文实拍截图、离线内嵌图、最小字号、无横向溢出、重复说明、禁词与前后图错配。
+const SIZE_CUE_RE = /\b\d[\d,.]*\s*(?:KB|MB|GiB|MiB|KiB)\b|未压缩|代码体积|包体积|首屏代码|分包|产物体积/i
+const LATENCY_CLAIM_RE = /(?:耗时|加载时间|首屏时间|打开时间|响应时间)\s*(?:减少|降低|缩短|下降|省了|少花)|(?:提速|速度提升|变快|快了)\s*(?:约\s*)?\d+(?:\.\d+)?%/
+const TIME_EVIDENCE_RE = /\d+(?:\.\d+)?\s*(?:ms|毫秒|秒|s(?![a-z]))|(?:\d+(?:\.\d+)?\s*(?:→|->|至|到)\s*\d+(?:\.\d+)?\s*(?:ms|毫秒|秒))|\b(?:FCP|LCP|TTFB|INP)\b/i
+
+// 按证据识别把代码/包体积降幅写成耗时或速度提升的误标，放行带实测时间单位的表述。
+export function detectSizeAsLatencyMislabel(plainText) {
+  const issues = []
+  const clauses = String(plainText)
+    .split(/[\r\n。！？!?;；]+/)
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  for (const clause of clauses) {
+    if (SIZE_CUE_RE.test(clause) && LATENCY_CLAIM_RE.test(clause) && !TIME_EVIDENCE_RE.test(clause)) {
+      issues.push('疑似把代码/包体积降幅写成耗时或速度提升（缺少实测时间单位）：' + clause.slice(0, 60))
+    }
+  }
+  return issues
+}
+
+// 核对独立效果说明 / 版本对比 HTML 的客观硬伤：正文实拍截图、离线内嵌图、损坏图、最小字号、横向溢出、
+// 带底色/边框说明块被 max-width 意外截断、包体当耗时误标、重复图注、显式禁词与前后图错配。
 // 默认要求正文至少有 1 张可见的真实截图（允许单边实图，拒绝零图、仅 SVG 示意图或小图标顶替）；纯数据/无界面页显式传 requireScreenshots: false。
 export async function checkExplainHtml(page, {
   minFontPx = 14,
@@ -57,8 +77,10 @@ export async function checkExplainHtml(page, {
   requireScreenshots = true,
   minScreenshotWidth = 120,
   minScreenshotHeight = 80,
+  checkTruncatedCallouts = true,
+  checkSizeAsLatency = true,
   pairs = [],
-  captions,
+  captions = 'figcaption',
   forbiddenText = [],
 } = {}) {
   const report = await page.evaluate(({
@@ -67,6 +89,7 @@ export async function checkExplainHtml(page, {
     requireScreenshots,
     minScreenshotWidth,
     minScreenshotHeight,
+    checkTruncatedCallouts,
     pairs,
     captions,
     forbiddenText,
@@ -105,7 +128,56 @@ export async function checkExplainHtml(page, {
       const text = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent.trim()).join('')
       if (!text) continue
       const px = parseFloat(getComputedStyle(el).fontSize)
-      if (px < minFontPx) throw new Error('可见文字字号小于 ' + minFontPx + 'px（实际 ' + px + 'px）：' + text.slice(0, 20))
+      const minAllowed = el.tagName === 'CODE' ? minFontPx - 0.6 : minFontPx
+      if (px < minAllowed) throw new Error('可见文字字号小于 ' + minFontPx + 'px（实际 ' + px + 'px）：' + text.slice(0, 20))
+    }
+
+    if (checkTruncatedCallouts) {
+      const isTransparent = (c) => !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)'
+      const skipTags = new Set(['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA', 'TABLE', 'IMG', 'SVG', 'CANVAS', 'DIALOG'])
+      const blockDisplays = new Set(['block', 'flex', 'grid', 'list-item'])
+      for (const el of document.querySelectorAll('body *')) {
+        if (!visible(el) || skipTags.has(el.tagName)) continue
+        const cs = getComputedStyle(el)
+        if (!blockDisplays.has(cs.display) || cs.maxWidth === 'none') continue
+        const parent = el.parentElement
+        if (!parent || parent === document.body || parent === document.documentElement) continue
+        const pcs = getComputedStyle(parent)
+        if (pcs.display.includes('flex') && !pcs.flexDirection.startsWith('column')) continue
+        if (pcs.display.includes('grid')) {
+          const cols = pcs.gridTemplateColumns.trim().split(/\s+/).filter(Boolean)
+          if (cols.length > 1) continue
+        }
+        const pRect = parent.getBoundingClientRect()
+        const pLeft = pRect.left + (parseFloat(pcs.paddingLeft) || 0)
+        const pRight = pRect.right - (parseFloat(pcs.paddingRight) || 0)
+        const pContentW = pRight - pLeft
+        if (pContentW < 500) continue
+        const hasBg = !isTransparent(cs.backgroundColor) && cs.backgroundColor !== pcs.backgroundColor
+        const hasBorder = ['Top', 'Right', 'Bottom', 'Left'].some((side) => {
+          const w = parseFloat(cs['border' + side + 'Width']) || 0
+          const s = cs['border' + side + 'Style']
+          const c = cs['border' + side + 'Color']
+          return w > 0 && s !== 'none' && s !== 'hidden' && !isTransparent(c)
+        })
+        if (!hasBg && !hasBorder) continue
+        const rect = el.getBoundingClientRect()
+        const ratio = rect.width / pContentW
+        if (ratio < 0.35 || ratio > 0.85) continue
+        const leftGap = rect.left - pLeft
+        const rightGap = pRight - rect.right
+        if (Math.abs(leftGap - rightGap) <= 40) continue
+        const hasWideSibling = [...parent.children].some((sib) => {
+          if (sib === el || !visible(sib)) return false
+          return sib.getBoundingClientRect().width / pContentW >= 0.90
+        })
+        if (hasWideSibling) {
+          const snippet = (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)
+          throw new Error(
+            '带底色或边框的说明块被 max-width 截断（占容器宽 ' + Math.round(ratio * 100) + '%，同容器存在满宽内容；请设置 max-width: none）：' + snippet
+          )
+        }
+      }
     }
 
     for (const pair of pairs) {
@@ -133,8 +205,18 @@ export async function checkExplainHtml(page, {
       if (word && bodyText.includes(word)) throw new Error('正文包含误标或禁用表述：' + word)
     }
 
-    return { imgCount: imgs.length, screenshotCount, pairCount: pairs.length, captionCount: capTexts.length }
-  }, { minFontPx, requireEmbeddedImages, requireScreenshots, minScreenshotWidth, minScreenshotHeight, pairs, captions, forbiddenText })
+    return { imgCount: imgs.length, screenshotCount, pairCount: pairs.length, captionCount: capTexts.length, bodyText }
+  }, { minFontPx, requireEmbeddedImages, requireScreenshots, minScreenshotWidth, minScreenshotHeight, checkTruncatedCallouts, pairs, captions, forbiddenText })
 
-  return report
+  if (checkSizeAsLatency) {
+    const mislabels = detectSizeAsLatencyMislabel(report.bodyText)
+    if (mislabels.length) throw new Error(mislabels[0])
+  }
+
+  return {
+    imgCount: report.imgCount,
+    screenshotCount: report.screenshotCount,
+    pairCount: report.pairCount,
+    captionCount: report.captionCount,
+  }
 }
