@@ -13,7 +13,7 @@ $helper = "$target/.ljs-dev/任务提醒.cjs"
 & $install -Destination $target
 if (Test-Path -LiteralPath $settings) { throw '常规安装不应启用新钩子' }
 $badHome = Join-Path $Lab '不可加载'
-foreach ($name in 'ljs-dev','ljs-verify') {
+foreach ($name in 'ljs-dev','ljs-verify','team-prototype-review') {
     $main = "$Bundle/skills/$name/SKILL.md"
     $original = [IO.File]::ReadAllText($main)
     $invalid = $original.Replace("name: $name", "name: $name`ndisable-model-invocation: true")
@@ -138,4 +138,26 @@ foreach ($doc in @(
 if (!$visualSpecText.Contains('.callout, .note-bar { max-width: none; }') -or $visualSpecText.Contains('超过四节的长页可用 220px')) {
     throw 'HTML页面视觉规范 尚未修复 callout max-width 截断或 4 节即开 220px 左侧目录的源头模板坑'
 }
-Write-Host '通过  界面效果说明工艺规范与模板修复断言全部命中'
+$devText = [IO.File]::ReadAllText("$Bundle/skills/ljs-dev/SKILL.md")
+$clarifyText = [IO.File]::ReadAllText("$Bundle/skills/ljs-clarify/SKILL.md")
+$collabText = [IO.File]::ReadAllText("$Bundle/skills/ljs-collab/SKILL.md")
+$toolsGuideText = [IO.File]::ReadAllText("$Bundle/手册/工具与页面.md")
+$reminderText = [IO.File]::ReadAllText("$Bundle/工程约束/任务提醒.cjs")
+foreach ($doc in @(
+    @('编程入口', $entryText),
+    @('ljs-dev', $devText),
+    @('ljs-design', $designText),
+    @('工具与页面', $toolsGuideText)
+)) {
+    $label, $body = $doc
+    if (!$body.Contains('team-prototype-review') -or !$body.Contains('圈选批注') -or !$body.Contains('单方案多页面') -or !$body.Contains('不默认外发或公开原型')) {
+        throw "$label 缺少 team-prototype-review 触发词、单/多方案区分或授权边界"
+    }
+}
+if (!$entryText.Contains('泛团队协作') -or !$entryText.Contains('纯讨论') -or !$entryText.Contains('复用用户级一份')) {
+    throw '编程入口缺少原型评审误触发护栏或同名不重复加载声明'
+}
+if (!$clarifyText.Contains('team-prototype-review') -or !$collabText.Contains('team-prototype-review') -or !$reminderText.Contains('team-prototype-review')) {
+    throw 'ljs-clarify、ljs-collab 或任务提醒未接通 team-prototype-review 边界'
+}
+Write-Host '通过  界面效果说明工艺规范、模板修复与原型评审触发边界断言全部命中'

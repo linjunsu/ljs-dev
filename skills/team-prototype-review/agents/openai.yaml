@@ -1,0 +1,4 @@
+interface:
+  display_name: "团队原型评审"
+  short_description: "发布可交互的单页或多方案原型，收集团队框选批注并按反馈迭代"
+  default_prompt: "用 $team-prototype-review 生成可操作的原型，发布局域网评审链接并收集批注。"
