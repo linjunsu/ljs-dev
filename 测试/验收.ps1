@@ -82,18 +82,25 @@ try {
         $actual = [IO.File]::ReadAllText("$profileDir/$entry")
         if (!$actual.Contains($workflow) -or !$actual.Contains($prefs)) { throw "全局正文不完整 $entry" }
     }
-    $listed = [regex]::Matches($workflow, '`(ljs-[a-z-]+)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
-    $skills = @(Get-ChildItem -LiteralPath "$repo/skills" -Directory -Filter 'ljs-*')
+    $listed = [regex]::Matches($workflow, '`(ljs-[a-z-]+|team-prototype-review)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+    $skills = @(Get-ChildItem -LiteralPath "$repo/skills" -Directory | Where-Object { Test-Path -LiteralPath "$($_.FullName)/SKILL.md" })
     if (!$listed -or (Compare-Object $skills.Name $listed)) { throw '全局规则引用的技能和安装清单不一致' }
     foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
         foreach ($skill in $skills) {
-            $copy = "$profileDir/$folder/$($skill.Name)/SKILL.md"
-            if ([IO.File]::ReadAllText($copy) -cne [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")) {
-                throw "技能内容不一致 $copy"
+            foreach ($sf in Get-ChildItem -LiteralPath $skill.FullName -Recurse -File) {
+                $relSub = [IO.Path]::GetRelativePath($skill.FullName, $sf.FullName).Replace('\', '/')
+                if ($relSub -match '(^|/)(?:\.team-review|node_modules)(/|$)') { continue }
+                $copy = "$profileDir/$folder/$($skill.Name)/$relSub"
+                if (!(Test-Path -LiteralPath $copy) -or [IO.File]::ReadAllText($copy) -cne [IO.File]::ReadAllText($sf.FullName)) {
+                    throw "技能内容不一致 $copy"
+                }
             }
         }
     }
-    Write-Host '通过  四个入口引用的技能均可从安装目录读取'
+    Write-Host '通过  四个入口引用的技能（含 team-prototype-review 完整目录）均可从安装目录读取'
+    node --test "$profileDir/.agents/skills/team-prototype-review/tests/collection.test.mjs"
+    if ($LASTEXITCODE) { throw '安装后的 team-prototype-review 单元测试未通过' }
+    Write-Host '通过  安装后的 team-prototype-review 依赖、版本与批注测试'
     $checks = 'ljs-design/scripts/page-checks.mjs'
     $transitions = 'ljs-verify/scripts/check-transitions.mjs'
     foreach ($tool in $checks,$transitions) {
@@ -178,7 +185,7 @@ try {
     }
     if (Test-Path -LiteralPath $edited) { throw '撤回后有技能残留' }
     foreach ($folder in '.claude/skills','.agents/skills','.gemini/config/skills') {
-        foreach ($tool in $checks,$transitions) {
+        foreach ($tool in $checks,$transitions,'team-prototype-review/SKILL.md','team-prototype-review/scripts/review.mjs','team-prototype-review/assets/vendor/html-to-image.LICENSE','team-prototype-review/agents/openai.yaml') {
             if (Test-Path -LiteralPath "$existing/$folder/$tool") { throw "撤回后有技能工具残留 $folder/$tool" }
         }
     }

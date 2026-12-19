@@ -24,23 +24,54 @@ $block = "<!-- ljs-dev:begin -->`n$rules`n`n$prefs`n<!-- ljs-dev:end -->`n"
 $files = [ordered]@{}
 $files['.ljs-dev/任务提醒.cjs'] = [IO.File]::ReadAllText("$PSScriptRoot/工程约束/任务提醒.cjs")
 $files['.ljs-dev/协作.ps1'] = [IO.File]::ReadAllText("$PSScriptRoot/协作.ps1")
-foreach ($skill in Get-ChildItem -LiteralPath "$PSScriptRoot/skills" -Directory -Filter 'ljs-*') {
-    $content = [IO.File]::ReadAllText("$($skill.FullName)/SKILL.md")
-    foreach ($dir in $skillRoots) { $files["$dir/$($skill.Name)/SKILL.md"] = $content }
+$skillsRoot = Join-Path $PSScriptRoot 'skills'
+foreach ($skill in Get-ChildItem -LiteralPath $skillsRoot -Directory | Sort-Object Name) {
+    if (!(Test-Path -LiteralPath (Join-Path $skill.FullName 'SKILL.md'))) { continue }
+    $skillFiles = Get-ChildItem -LiteralPath $skill.FullName -Recurse -File |
+        Where-Object {
+            $relSub = [IO.Path]::GetRelativePath($skill.FullName, $_.FullName).Replace('\', '/')
+            $relSub -notmatch '(^|/)(?:\.team-review|node_modules)(/|$)'
+        } | Sort-Object FullName
+    foreach ($f in $skillFiles) {
+        $relSub = [IO.Path]::GetRelativePath($skill.FullName, $f.FullName).Replace('\', '/')
+        $content = [IO.File]::ReadAllText($f.FullName)
+        foreach ($dir in $skillRoots) { $files["$dir/$($skill.Name)/$relSub"] = $content }
+    }
 }
-foreach ($name in 'ljs-dev','ljs-verify') {
+foreach ($name in 'ljs-dev','ljs-verify','team-prototype-review') {
     $content = $files[".agents/skills/$name/SKILL.md"]
+    if (!$content) { throw "开发技能缺失、为空或无法自动调用（$name），未写入任何文件。" }
     $parts = $content -split '(?m)^---\r?$', 3
     if ($parts.Count -ne 3 -or $parts[1] -cnotmatch "(?m)^name: $name\r?$" -or
         $parts[1] -notmatch '(?m)^description: \S' -or $parts[1] -match '(?m)^disable-model-invocation:[ \t]*true\b' -or !$parts[2].Trim()) {
         throw "开发技能缺失、为空或无法自动调用（$name），未写入任何文件。"
     }
 }
-$files['.ljs-dev/开发规范.md'] = $files['.agents/skills/ljs-dev/SKILL.md']
-foreach ($helper in 'ljs-design/scripts/page-checks.mjs','ljs-verify/scripts/check-transitions.mjs') {
-    $source = [IO.File]::ReadAllText("$PSScriptRoot/skills/$helper")
-    foreach ($dir in $skillRoots) { $files["$dir/$helper"] = $source }
+foreach ($req in @(
+    'LICENSE',
+    'agents/openai.yaml',
+    'assets/bridge.js',
+    'assets/canvas.js',
+    'assets/editor.js',
+    'assets/shell.txt',
+    'assets/style.css',
+    'assets/vendor/html-to-image.js',
+    'assets/vendor/html-to-image.LICENSE',
+    'references/operations.md',
+    'references/project.md',
+    'scripts/demo.mjs',
+    'scripts/frame.mjs',
+    'scripts/project.mjs',
+    'scripts/review-data.mjs',
+    'scripts/review.mjs',
+    'scripts/server.mjs',
+    'scripts/store.mjs'
+)) {
+    if (!$files.Contains(".agents/skills/team-prototype-review/$req")) {
+        throw "原型评审技能缺少必需文件（team-prototype-review/$req），未写入任何文件。"
+    }
 }
+$files['.ljs-dev/开发规范.md'] = $files['.agents/skills/ljs-dev/SKILL.md']
 foreach ($guide in Get-ChildItem -LiteralPath "$PSScriptRoot/手册" -File) {
     if ($guide.Extension -ne '.md' -and $guide.Name -ne '并行计算图解.html') { continue }
     $files[".ljs-dev/手册/$($guide.Name)"] = [IO.File]::ReadAllText($guide.FullName)
@@ -178,7 +209,19 @@ try {
         if ($changes[$rel].Text.Length) { Write-LjsFile $path $changes[$rel].Text }
         else { [IO.File]::Delete($path) }
     }
-    if ($Remove) { [IO.File]::Delete($stateFile) }
+    if ($Remove) {
+        [IO.File]::Delete($stateFile)
+        foreach ($rel in $changes.Keys) {
+            if ($changes[$rel].Text.Length) { continue }
+            $dir = [IO.Path]::GetDirectoryName((Join-Path $root $rel))
+            while ($dir -and $dir.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and $dir.Length -gt $root.Length) {
+                if ((Test-Path -LiteralPath $dir) -and !(Get-ChildItem -LiteralPath $dir -Force | Select-Object -First 1)) {
+                    [IO.Directory]::Delete($dir)
+                    $dir = [IO.Path]::GetDirectoryName($dir)
+                } else { break }
+            }
+        }
+    }
     else { Write-LjsFile $stateFile ($next | ConvertTo-Json -Depth 3) }
 } catch {
     foreach ($rel in $written) {

@@ -5,6 +5,7 @@
 *.key
 *.log
 *.zip
+.team-review/
 /.ljs-dev/
 /.claude/
 /.codex/
