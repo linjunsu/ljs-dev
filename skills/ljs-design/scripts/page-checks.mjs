@@ -68,7 +68,7 @@ export function detectSizeAsLatencyMislabel(plainText) {
   return issues
 }
 
-// 核对独立效果说明 / 版本对比 HTML 的客观硬伤：正文实拍截图、离线内嵌图、损坏图、最小字号、横向溢出、
+// 核对独立 HTML 的标题区及客观硬伤：正文实拍截图、离线内嵌图、损坏图、最小字号、横向溢出、
 // 带底色/边框说明块被 max-width 意外截断、包体当耗时误标、重复图注、显式禁词与前后图错配。
 // 默认要求正文至少有 1 张可见的真实截图（允许单边实图，拒绝零图、仅 SVG 示意图或小图标顶替）；纯数据/无界面页显式传 requireScreenshots: false。
 export async function checkExplainHtml(page, {
@@ -98,6 +98,30 @@ export async function checkExplainHtml(page, {
     const visible = (el) => el && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && el.getClientRects().length > 0
     const overflow = document.documentElement.scrollWidth - innerWidth
     if (overflow > 0) throw new Error('页面存在横向溢出 ' + overflow + 'px')
+
+    // 只查标题紧接的可见导语。正文、图注、数据和交互反馈不按字数或文案猜测。
+    const headingIssues = []
+    for (const title of document.querySelectorAll('h1, header h2, hgroup h2, section > h2')) {
+      if (!visible(title) || title.innerText.trim() === '背景') continue
+      if (title.matches('section > h2') && !title.parentElement.querySelector('figure, svg, canvas, img, table')) continue
+      let hasContext = false
+      for (let el = title.nextElementSibling; el; el = el.nextElementSibling) {
+        if (!visible(el)) continue
+        if (!el.matches('p, small, div') || el.matches('[role], [aria-live]')) break
+        if (el.querySelector('h1,h2,h3,div,figure,img,svg,canvas,ul,ol,dl,table,form,button,input,select,label,output,time,nav,section,[role]')) break
+        const text = el.innerText.trim()
+        if (!text) continue
+        const label = el.firstElementChild
+        const background = /^背景[：:\s]/.test(text) || (visible(label) && label.innerText.trim() === '背景')
+        if (!hasContext && background && text.replace(/^背景[：:\s]*/, '')) {
+          hasContext = true
+          continue
+        }
+        headingIssues.push('「' + title.innerText.replace(/\s+/g, ' ').trim().slice(0, 24) + '」标题下有未标明或重复的说明，请删去复述，必要前因单列为“背景”。首句为“' + text.slice(0, 24) + '”')
+        break
+      }
+    }
+    if (headingIssues.length) throw new Error(headingIssues.join('\n'))
 
     const imgs = [...document.querySelectorAll('img')].filter(visible)
     let screenshotCount = 0

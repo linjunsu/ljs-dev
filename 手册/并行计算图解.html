@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>同时开工，省的是谁的时间？ · 并行计算图解</title>
+<title>三筐衣服要甩干多久？ · 并行计算图解</title>
 <style>
 :root {
   --bg: #f3f6fa;
@@ -72,7 +72,8 @@ p { color: var(--ink-2); }
 .subject svg { width: 34px; }
 h1 em { font-style: normal; color: var(--accent); position: relative; white-space: nowrap; }
 h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
-.intro p { margin-top: clamp(16px, 1.5vw, 24px); max-width: 26em; font-size: 18px; text-wrap: pretty; }
+.context { display: flex; align-items: baseline; gap: 14px; margin-top: clamp(20px, 2vw, 30px); }
+.context strong { color: var(--accent); font-size: 15px; flex: none; }
 .shop {
   min-width: 0;
   grid-column: 2;
@@ -122,7 +123,6 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
   align-items: stretch;
 }
 .plan { display: flex; flex-direction: column; padding: clamp(24px, 2.5vw, 40px); }
-.plan p { margin-top: 8px; }
 .schedule {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
@@ -241,8 +241,8 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
 .sum strong span { font: 600 36px/1 var(--number); }
 
 .transfer { margin-block: clamp(6px, 1.2vw, 18px) 10px; }
-.transfer > h2 { margin-left: 3px; }
-.transfer > p { margin: 8px 3px 21px; }
+.transfer > h2 { display: flex; align-items: baseline; gap: 16px; margin: 0 3px 20px; }
+.transfer > h2 span { color: var(--ink-2); font-size: 16px; font-weight: 400; letter-spacing: normal; }
 .cases {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -251,7 +251,6 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
 .cases figure { padding: clamp(22px, 2vw, 32px) clamp(24px, 2.6vw, 42px); }
 .cases svg { display: block; width: 100%; max-height: 224px; margin: 0 auto 16px; }
 .cases h3 { margin: 0; line-height: 1.45; font-size: clamp(20px, 1.56vw, 25px); }
-.cases p { margin-top: 7px; }
 .cases h3 span { color: var(--accent); white-space: nowrap; }
 .cases figure:last-child h3 span { color: var(--ink); }
 </style>
@@ -266,8 +265,8 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
         </svg>
         图解并行计算
       </div>
-      <h1 id="title">同时开工，<br>省的是<em>谁的时间<svg aria-hidden="true" viewBox="0 0 224 13"><path d="M3 10Q95 -3 220 6M44 11Q132 4 199 7" stroke="#89b2f7" stroke-width="3.5" stroke-linecap="round" fill="none"/></svg></em>？</h1>
-      <p>三筐衣服，每筐甩干 5 分钟。<br><span id="notice">比只开一台少等 10 分钟。</span></p>
+      <h1 id="title">三筐衣服，<br>甩干要<em>多久<svg aria-hidden="true" viewBox="0 0 224 13"><path d="M3 10Q95 -3 220 6M44 11Q132 4 199 7" stroke="#89b2f7" stroke-width="3.5" stroke-linecap="round" fill="none"/></svg></em>？</h1>
+      <p class="context"><strong>背景</strong>每台机器每次只能甩干一筐，用时 5 分钟。</p>
     </div>
     <figure class="shop">
       <svg id="laundry" viewBox="0 0 880 520" role="img" aria-labelledby="shop-title" xmlns="http://www.w3.org/2000/svg">
@@ -511,7 +510,7 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
     </figure>
     <div class="control">
       <div class="choice" role="radiogroup" aria-labelledby="pick">
-        <span class="prompt" id="pick">开几台？</span>
+        <span class="prompt" id="pick">机器数量</span>
         <div class="switch">
           <label><input type="radio" name="machines" value="1" aria-label="1 台"><span>1 台</span></label>
           <label><input type="radio" name="machines" value="2" aria-label="2 台"><span>2 台</span></label>
@@ -522,7 +521,7 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
         <div>
           <dt>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></svg>
-            你要等
+            等待时间
           </dt>
           <dd><span id="wait">5</span>分钟</dd>
         </div>
@@ -538,8 +537,7 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
   </section>
   <section class="math" aria-label="等待时间与累计用时">
     <div class="paper plan">
-      <h2>等多久，看最后一筐</h2>
-      <p id="rounds">三筐同时转，5 分钟后停。</p>
+      <h2>各台机器的工作时间</h2>
       <div class="schedule" id="schedule" role="img" aria-label="三筐衣服同时甩干，在第五分钟完成。">
         <div class="ruler">
           <span>0</span><span class="end">5</span><span>10</span><span>15 <small>分钟</small></span>
@@ -593,8 +591,7 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
     </aside>
   </section>
   <section class="transfer" aria-labelledby="transfer-title">
-    <h2 id="transfer-title">换成电脑，哪些活能一起干？</h2>
-    <p>看下一步是否需要上一步的结果。假设每项工作都花 5 分钟。</p>
+    <h2 id="transfer-title">视频处理中的并行与串行<span>每项任务按 5 分钟计算</span></h2>
     <div class="cases">
       <figure class="paper">
         <svg viewBox="0 0 620 202" role="img" aria-label="三台电脑同时导出三段不同的视频，都在五分钟时完成。">
@@ -645,8 +642,7 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
           </g>
         </svg>
         <figcaption>
-          <h3>三段视频同时导出，<span>等 5 分钟</span></h3>
-          <p>三台电脑各管一段，谁也不用等谁。这就是并行。</p>
+          <h3>并行导出三段视频，<span>共 5 分钟</span></h3>
         </figcaption>
       </figure>
       <figure class="paper">
@@ -687,8 +683,7 @@ h1 em svg { width: 102%; position: absolute; left: -1%; top: 99%; }
           </g>
         </svg>
         <figcaption>
-          <h3>一段视频分三步，<span>等 15 分钟</span></h3>
-          <p>先剪辑，再导出，拿到成片才能上传。这就是串行。</p>
+          <h3>依次剪辑、导出和上传，<span>共 15 分钟</span></h3>
         </figcaption>
       </figure>
     </div>
@@ -708,16 +703,6 @@ function showCount() {
   get('time-slice').setAttribute('d', 'M0 0V-51A51 51 0 0 1 ' + (51 * Math.sin(angle)) + ' ' + (-51 * Math.cos(angle)) + 'Z');
   get('shop-title').textContent = count + ' 台机器甩干三筐衣服，墙上时钟走了 ' + minutes + ' 分钟。';
   appliances.forEach((machine, i) => machine.classList.toggle('idle', i >= count));
-  get('notice').textContent = [
-    '一筐接一筐，要等 15 分钟。',
-    '比只开一台少等 5 分钟。',
-    '比只开一台少等 10 分钟。'
-  ][count - 1];
-  get('rounds').textContent = [
-    '第三筐要等 10 分钟才上机。',
-    '第一筐甩完，第三筐才上机。',
-    '三筐同时转，5 分钟后停。'
-  ][count - 1];
   const rows = [0, 0, 0];
   const schedule = [];
   document.querySelectorAll('.load').forEach((load, i) => {
