@@ -135,6 +135,23 @@ try {
   const pureData = await checkExplainHtml(page, { requireScreenshots: false })
   assert.equal(pureData.screenshotCount, 0)
 
+  // 标题区随切换更新，首次正常不能掩盖另一个方案的导语。
+  const noScreen = { requireScreenshots: false }
+  await show('<h1>推送耗时</h1><p>所有改动统一排队。</p><p>目前尚未启用。</p><svg></svg>')
+  await assert.rejects(checkExplainHtml(page, noScreen), /标题下/)
+  await show('<h1>两种方案</h1><p><strong>背景</strong> 高峰时多个请求同时到达。</p><div hidden>切换查看两种方案</div><button style="font:inherit">方案二</button><figure>耗时分布</figure>')
+  await checkExplainHtml(page, noScreen)
+  await page.locator('button').evaluate(el => { el.onclick = () => { el.previousElementSibling.hidden = false } })
+  await page.locator('button').click()
+  await assert.rejects(checkExplainHtml(page, noScreen), /标题下/)
+  await show('<header><h1>申请结果</h1><p role="alert">申请未提交，请选择日期。</p></header><section><h2>背景</h2><p>高峰期间名额有限。</p></section>')
+  await checkExplainHtml(page, noScreen)
+  await show('<h1>任务看板</h1><div><div>待办 2</div><div>已办 3</div></div>')
+  await checkExplainHtml(page, noScreen)
+  await show('<h1>处理进度</h1><p>背景：部分申请缺少日期。</p><ol><li>补全日期</li></ol>')
+  await checkExplainHtml(page, noScreen)
+  console.log('通过  标题下的无标识导语会被拦下，背景、表单反馈和隐藏内容保留')
+
   // 单边实图与正常双边实图放行
   await show(`<style>body{font-size:17px}</style><img src="${shotA}" alt="单边实拍">`)
   const singleShot = await checkExplainHtml(page)
@@ -175,6 +192,16 @@ try {
   await show(`<style>body{font-size:17px;margin:0}.card{width:1200px;background:#fff;padding:24px}p{max-width:40em}.callout{max-width:none;background:#edf2f8;border:1px solid #dce5f0;padding:12px 16px}.wide{width:100%;height:160px;background:#f8fafc}</style><section class="card"><p class="callout">显式 max-width:none 后铺满容器</p><div class="wide"><img src="${shotA}" alt="实拍"></div></section>`)
   await checkExplainHtml(page)
   console.log('通过  独立效果说明 HTML 核对可拦截零实图、仅 SVG/小图标、外链图、同图误配、重复解说、过小小字、包体当耗时与说明条被 max-width 截断，放行单边/双边实图、纯数据例外与正常布局')
+  const sample = process.argv[5]
+  if (sample) {
+    await page.goto(pathToFileURL(sample).href)
+    for (const count of [3, 1, 2, 3]) {
+      await page.locator('input[name="machines"][value="' + count + '"]').check()
+      await checkExplainHtml(page, noScreen)
+      assert.equal(await page.locator('#wait').innerText(), String(Math.ceil(3 / count) * 5))
+    }
+    console.log('通过  换机样板的三种机器数量和再次切换')
+  }
 } finally {
   await browser.close()
 }

@@ -125,6 +125,9 @@ foreach ($doc in @(
     @('HTML页面视觉规范', $visualSpecText)
 )) {
     $label, $body = $doc
+    if (!$body.Contains('标题下默认不写导语')) {
+        throw "$label 未覆盖独立讲解页的标题规则"
+    }
     if (!$body.Contains('背景') -or !$body.Contains('本地复现') -or !$body.Contains('代码体积')) {
         throw "$label 缺少效果说明「背景」、来源区分（本地复现）或禁止将代码体积说成耗时的约束"
     }
@@ -134,6 +137,9 @@ foreach ($doc in @(
     if (!$body.Contains('1440×900') -or !$body.Contains('裁切')) {
         throw "$label 缺少局部裁切或 1440×900 成品目检约束"
     }
+}
+if ($visualSpecText.Contains('短标题、一句结论') -or $visualSpecText.Contains('左边标题和一句说明')) {
+    throw '通用版式不能要求在标题下补解释'
 }
 if (!$visualSpecText.Contains('.callout, .note-bar { max-width: none; }') -or $visualSpecText.Contains('超过四节的长页可用 220px')) {
     throw 'HTML页面视觉规范 尚未修复 callout max-width 截断或 4 节即开 220px 左侧目录的源头模板坑'

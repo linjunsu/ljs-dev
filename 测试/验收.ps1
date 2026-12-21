@@ -126,7 +126,7 @@ try {
         } finally { Pop-Location }
     }
     if ($PlaywrightRoot) {
-        node "$bundle/测试/界面验收.mjs" $installedChecks $PlaywrightRoot $installedTransitions
+        node "$bundle/测试/界面验收.mjs" $installedChecks $PlaywrightRoot $installedTransitions "$profileDir/.ljs-dev/手册/并行计算图解.html"
         if ($LASTEXITCODE) { throw '浏览器中的产品界面正反例未通过' }
     } else {
         Write-Host '未运行  传入 -PlaywrightRoot 指向装有 playwright 的目录，执行浏览器正反例'
