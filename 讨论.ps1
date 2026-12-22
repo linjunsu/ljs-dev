@@ -179,7 +179,7 @@ function Add-Vote([string]$From, [string]$Text, [string]$Vote, [int]$Sec) {
 
 # 每次从记录现算。旁听窗格随时可能写进插话，存下来的判断会过期。
 function Get-Verdict([object[]]$Lines) {
-    $v = @{can=$false; outcome=''; next=''; overdue=$false}
+    $v = @{can=$false; outcome=''; next=''; overdue=$false; valid=$false}
     if ($state.closed) {
         $v.can = $true
         $v.outcome = $state.outcome
@@ -188,6 +188,10 @@ function Get-Verdict([object[]]$Lines) {
     }
     $left = $state.limit - $state.round
     $tail = if ($left -eq 1) { '只剩 1 轮，直接带着结论去投票。' } else { "还能再聊 $left 轮。" }
+    $board = $state.board
+    $after = @($Lines | Where-Object { $board.n -and $_.n -gt $board.n })
+    $changed = @($after | Where-Object { $_.kind -ne '票' -and $_.n -notin $board.gaps })
+    $valid = $v.valid = $board.n -and !$changed
     $waiting = @(Get-Waiting $Lines)
     if ($waiting -and $left -le 0) {
         # 上限会随插话增加，走到这里说明别家一直没回应上。不能因为他们掉线就永远收不了场。
@@ -199,10 +203,6 @@ function Get-Verdict([object[]]$Lines) {
         $v.next = "用户刚插了话（$(@($waiting | ForEach-Object { "#$($_.n) $($_.gist)" }) -join '；')），先回应，再重新投票。$tail"
         return $v
     }
-    $board = $state.board
-    $after = @($Lines | Where-Object { $board.n -and $_.n -gt $board.n })
-    $changed = @($after | Where-Object { $_.kind -ne '票' -and $_.n -notin $board.gaps })
-    $valid = $board.n -and !$changed
     $yes = @($after | Where-Object { $_.vote -ceq '同意' }).Count
     # 每个反对的人都要有一轮得到回应。以前反对过、听完回应仍反对的，算回应过了。没投上票不等于反对。
     $against = @($after | Where-Object { $_.vote -ceq '不同意' } | ForEach-Object { $_.who })
@@ -226,6 +226,44 @@ function Get-Verdict([object[]]$Lines) {
     elseif ($board.n) { $v.next = "投票后又有新内容，旧票作废，要重新投。$tail" }
     else { $v.next = "还没投过票。$tail" }
     $v
+}
+
+# 收场后存一份给人看的。程序只认原始记录和状态，这份写坏了也不影响。
+# 原话逐行加引用符，里面没写完的代码块和标题不会带歪后面的内容。
+function Save-Markdown([object[]]$Lines, [bool]$Valid) {
+    $quote = { param([string]$Text) ($Text.Trim() -split '\r?\n' | ForEach-Object { "> $_".TrimEnd() }) -join "`n" }
+    $body = { param($Line) & $quote $($Line.text ? $Line.text : $Line.gist) }
+    $who = { param($Line) $Line.who -ceq '你' ? '用户' : $Line.who }
+    $board = $state.board.n
+    $against = @($Lines | Where-Object { $board -and $_.n -gt $board -and $_.vote -ceq '不同意' })
+    $missing = @($Lines | Where-Object { $_.n -in $state.board.gaps })
+    $version = 0
+    $parts = @(
+        '# 讨论记录'
+        & $quote $state.topic
+        '## 结果'
+        "$($state.outcome)。聊了 $($state.round) 轮，$($Lines.Count) 条消息。"
+        if ($state.conclusion) { '## 结论'; & $quote $state.conclusion } else { '已叫停，未形成结论。' }
+        if ($Valid) {
+            if ($against) { '## 没同意的'; foreach ($line in $against) { "#$($line.n) $($line.who)"; & $body $line } }
+            if ($missing) { '## 没投上票的'; ($missing | ForEach-Object { "- $($_.gist)" }) -join "`n" }
+        } elseif ($against) { "最后一次投票之后又有新内容，票已作废。当时的反对见 $(@($against | ForEach-Object { "#$($_.n)" }) -join '、')。" }
+        '## 开场'
+        "项目 ``$($state.project)``"
+        foreach ($part in @('查实的事', $state.facts), @('用户已经拍板的', $state.decided)) {
+            if ($part[1]) { $part[0]; foreach ($item in $part[1]) { & $quote $item } }
+        }
+        '## 原话'
+        foreach ($line in $Lines) {
+            $note = switch ($line.kind) { '结论' { " · 提出结论第 $((++$version)) 版" } '票' { " · 投票：$($line.vote)" } '插话' { ' · 插话' } }
+            "### #$($line.n) $(& $who $line) · $($line.at)$note"
+            & $body $line
+        }
+    )
+    $file = "$room/讨论记录.md"
+    [IO.File]::WriteAllText("$file.tmp", ($parts -join "`n`n") + "`n", $LjsUtf8)
+    [IO.File]::Move("$file.tmp", $file, $true)
+    [IO.Path]::GetFullPath($file)
 }
 
 function Open-Pane {
@@ -333,7 +371,7 @@ try {
             $lines = @(Read-ChatLines $room)
             Update-Limit $lines
             foreach ($w in $others) {
-                $prompts[$w] = Get-Prompt $w $lines '回应别人要写编号。不同意，就给出会让对方方案失败的具体场景。能查能跑的，先核实再说。改主意，写清被哪条说服。没被说服就坚持。没有新意见，只写「没有新意见」。第一行写一句结论（40 字内），空一行再写理由，不超过 350 字。'
+                $prompts[$w] = Get-Prompt $w $lines '回应别人要写编号。不同意，就给出会让对方方案失败的具体场景。能查能跑的，先核实再说。改主意，写清被哪条说服。没被说服就坚持。没有新意见，只写「没有新意见」。第一行写一句结论（40 字内），点到别人就写清编号、人名和态度，例如「不同意 #2 Codex：……」，同时回两个人就各写各的，整行不超过 60 字。空一行再写理由，不超过 350 字。'
             }
             # 前台和别家是同时写的，所以这条要等别家都启动了才进记录，下一轮才给他们看。
             Invoke-Others $prompts { param($From, $Reply, $Sec) Save-Reply $From $Reply $Sec $lines.Count } {
@@ -414,6 +452,8 @@ $board
                 ForEach-Object { [ordered]@{n=$_.n; who=$_.who; text=$_.text} })
             $extra.rounds = $state.round
             $extra.messages = $lines.Count
+            try { $extra.markdown = Save-Markdown $lines $verdict.valid }
+            catch { $extra.markdown = ''; $extra.warning = "已经收场，但讨论记录.md 没写成：$($_.Exception.Message)" }
         }
         'pane' { $extra.pane = Open-Pane }
     }
