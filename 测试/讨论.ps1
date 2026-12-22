@@ -434,6 +434,42 @@ Check ($r.outcome -eq '全票同意' -and $r.conclusion -ceq "1. 保留密码登
 Check ($say.process.ExitCode -and $say.err.Result -match '已经收场' -and !(Lines $t | Where-Object kind -eq '插话')) "收场后还收下了插话 $($say.out.Result)"
 '@
 
+$cases['收场后存一份好读的记录：原话全在、格式不串，作废的反对不挂在开头，写不成也不影响收场'] = @'
+$no = "不同意 #4 Claude：会丢单`n`n``````js`n没写完的代码块`n# 不是标题`n`n投票：不同意"
+$t = New-Lab @{codex=@(@{n=1; say="Codex 首条`r`n第二行"}, @{n=2; say=$no}, @{n=3; say=$no}); agy=@(@{n=2; say=$yes}, @{n=3; exit=7})}
+$null = Talk $t (Opening $t @{facts=@('日活 3 万'); decided=@('不做微信登录')})
+$null = Talk $t @{action='vote'; board='1. 换'}
+$null = Talk $t @{action='vote'; board='1. 换，留旧号'}
+$null = Talk $t @{action='say'; text='预算五百'}
+Refuse $t @{action='close'} '用户刚插了话'
+Check (!(Test-Path -LiteralPath "$($t.room)/讨论记录.md")) '没收成场不该有记录文件'
+$r = Talk $t @{action='close'; stopped=$true}
+Check ($r.markdown -ceq [IO.Path]::GetFullPath("$($t.room)/讨论记录.md") -and !(Test-Path -LiteralPath "$($r.markdown).tmp")) "没给出完整路径 $($r.markdown)"
+$text = [IO.File]::ReadAllText($r.markdown)
+Has $text @('已叫停，未形成结论', '> 日活 3 万', '> 不做微信登录', "> Codex 首条`n> 第二行", '> # 不是标题', '提出结论第 2 版', '用户 · ', '> 预算五百') '记录'
+Check ($text -match '### #[23] Codex · \d\d:\d\d:\d\d\n') '每条要有编号、发言人和时间'
+Check ($text -match '票已作废。当时的反对见 #1[01]。') '作废的反对没有指路'
+Lacks $text @('## 没同意的', '## 没投上票的') '作废的票'
+foreach ($line in Lines $t) { foreach ($row in ([string]($line.text ? $line.text : $line.gist)).Trim() -split '\r?\n') { Check $text.Contains("> $row".TrimEnd()) "漏了 #$($line.n) 的「$row」" } }
+Check (@($text -split "`n" | Where-Object { $_ -match '^(```|# )' }).Count -eq 1) '原话里的代码块或标题漏到了外面'
+# 票有效时，反对和没投上票的放在开头。
+$t = New-Lab @{codex=@(@{n=2; say=$no}, @{n=3; say=$no}); agy=@(@{n=2; say=$yes}, @{n=3; say=$yes})}
+$null = Talk $t (Opening $t)
+$null = Talk $t @{action='vote'; board='1. 换'}
+$null = Talk $t @{action='vote'; board='1. 换，留旧号'}
+$r = Talk $t @{action='close'}
+$text = [IO.File]::ReadAllText($r.markdown)
+Has $text @('多数同意。聊了 3 轮', "## 结论`n`n> 1. 换，留旧号") '结论'
+Check ($text -match '## 没同意的\n\n#1[01] Codex\n\n> 不同意 #4 Claude') '有效的反对没放在开头'
+# 占住文件名，写不成也照样收场。
+$t = New-Lab @{codex=@(@{has='现在投票'; say=$yes}); agy=@(@{has='现在投票'; exit=7})}
+$null = Talk $t (Opening $t)
+$null = Talk $t @{action='vote'; board='1. 换'}
+[void][IO.Directory]::CreateDirectory("$($t.room)/讨论记录.md/占位")
+$r = Talk $t @{action='close'}
+Check ($r.ok -and $r.outcome -eq '多数同意' -and (State $t).closed -and !$r.markdown -and $r.warning -match '没写成') "写不成时影响了收场 $r"
+'@
+
 $cases['助手自己起的辅助进程：超时一起收掉，正常答完不去动它'] = @'
 # 辅助进程脱离了父进程，光杀进程树找不到它。
 $t = New-Lab @{claude=@(@{n=1; exit=7; helper='占着输出'}); codex=@(@{n=1; sleep=60; helper='脱离'}); agy=@(@{n=1; helper='脱离'})}
