@@ -23,7 +23,7 @@ $prefs = [IO.File]::ReadAllText("$PSScriptRoot/个人偏好.md").Trim()
 $block = "<!-- ljs-dev:begin -->`n$rules`n`n$prefs`n<!-- ljs-dev:end -->`n"
 $files = [ordered]@{}
 $files['.ljs-dev/任务提醒.cjs'] = [IO.File]::ReadAllText("$PSScriptRoot/工程约束/任务提醒.cjs")
-$files['.ljs-dev/协作.ps1'] = [IO.File]::ReadAllText("$PSScriptRoot/协作.ps1")
+foreach ($name in '协作公共.ps1','协作.ps1','讨论.ps1','旁听.ps1') { $files[".ljs-dev/$name"] = [IO.File]::ReadAllText("$PSScriptRoot/$name") }
 $skillsRoot = Join-Path $PSScriptRoot 'skills'
 foreach ($skill in Get-ChildItem -LiteralPath $skillsRoot -Directory | Sort-Object Name) {
     if (!(Test-Path -LiteralPath (Join-Path $skill.FullName 'SKILL.md'))) { continue }
@@ -92,6 +92,8 @@ foreach ($rel in $files.Keys) {
     $exists = Test-Path -LiteralPath $path
     $old = if ($exists) { $utf8.GetString([IO.File]::ReadAllBytes($path)) } else { '' }
     $isProfile = $entries -contains $rel
+    # 编辑器可能把整份说明换成 Windows 换行。内容没变就不算另行编辑，写回时沿用它的换行。
+    if ($isProfile -and $managed -and !$old.Contains($managed) -and $old.Contains($managed.Replace("`n", "`r`n"))) { $managed = $managed.Replace("`n", "`r`n") }
 
     if ($isProfile) {
         if ($managed -and $exists) {
@@ -101,6 +103,7 @@ foreach ($rel in $files.Keys) {
                 continue
             }
             $wanted = $managed.Substring(0, $managed.IndexOf('<!-- ljs-dev:begin -->')) + $block
+            if ($managed.Contains("`r`n")) { $wanted = $wanted -replace '(?<!\r)\n', "`r`n" }
             $new = $old.Replace($managed, $(if ($Remove) { '' } else { $wanted }))
         } else {
             if ($old.Contains('<!-- ljs-dev:begin -->') -or $old.Contains('# ljs-dev 开发规范')) {
