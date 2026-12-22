@@ -14,6 +14,8 @@ if ($cli -eq 'agy') { $inputText = ($inputText | ConvertFrom-Json).message.conte
 if (!$env:LJS_COLLAB_WORKER -or $env:LJS_COLLAB_WORKER -ne $cli) { exit 12 }
 [IO.File]::WriteAllText("$PSScriptRoot/$cli.txt", $inputText)
 [IO.File]::WriteAllText("$PSScriptRoot/$cli.dir", $PWD.Path)
+[IO.File]::WriteAllText("$PSScriptRoot/$cli.args", (ConvertTo-Json -InputObject @($args) -Compress))
+[IO.File]::WriteAllText("$PSScriptRoot/$cli.env", (@(Get-ChildItem Env: | Where-Object Name -match '^(PEBREL|NEBULA|LJS_TEST)_' | ForEach-Object Name | Sort-Object) -join ','))
 if ($inputText.Contains('同步起跑')) {
     $other = if ($cli -eq 'codex') { 'agy' } else { 'codex' }
     for ($i=0; $i -lt 80 -and !(Test-Path "$PSScriptRoot/$other.txt"); $i++) { Start-Sleep -Milliseconds 75 }
@@ -25,6 +27,7 @@ if ($inputText.Contains('空输出')) { exit 0 }
 if ($inputText.Contains('未授权')) { [Console]::Error.WriteLine('Permission denied: refused to read file') }
 $status = if ($inputText.Contains('发现差异')) { 'ISSUES' } else { 'PASS' }
 $answer = @{status=$status; result="独立结论-$cli"; evidence='样例 3，实际 7'} | ConvertTo-Json -Compress
+if ($inputText.Contains('证据只有时间')) { $answer = '{"status":"PASS","result":"查到了","evidence":"2026-12-22T02:14:26.000Z"}' }
 if ($inputText.Contains('模拟无证据答复')) { $answer = '{"status":"PASS","result":"做完了"}' }
 if ($inputText.Contains('说明文字')) {
     [Console]::Error.WriteLine('工具不可用、限额、超时或权限不足时，应核对缺口。')
@@ -72,6 +75,11 @@ function Invoke-Sample([hashtable]$Plan, [int]$Exit = 0) {
     return ($raw | ConvertFrom-Json)
 }
 
+function Get-SentArgs([string]$Who) { , [string[]]([IO.File]::ReadAllText("$tools/$Who.args") | ConvertFrom-Json) }
+
+$project = [IO.Directory]::CreateDirectory((Join-Path $Lab '示例 项目')).FullName
+[IO.File]::WriteAllText("$project/订单.txt", '样例')
+
 $pathBefore = $env:PATH
 $workerBefore = $env:LJS_COLLAB_WORKER
 try {
@@ -84,13 +92,47 @@ try {
     if ($preview.workers[0] -ne 'agy' -or (Get-ChildItem -LiteralPath $tools -Filter '*.txt')) { throw '预览选人或无调用条件失败' }
     Write-Host '通过  视觉复核优先 agy，预览不启动任何助手'
 
-    $r = Invoke-Sample @{lead='claude'; mode='swarm'; brief='同步起跑，批次 Q6-蓝-127，红枫'; slices=@{codex='核对订单'; agy='比较导航'}}
+    $r = Invoke-Sample @{lead='claude'; mode='swarm'; brief='同步起跑，批次 Q6-蓝-127，红枫'; slices=@{codex='核对订单'; agy='比较导航'}; project=$project}
     if ($r.results.Count -ne 2 -or $r.results.status -contains 'BLOCKED' -or
         ![IO.File]::ReadAllText("$tools/codex.txt").Contains('Q6-蓝-127，红枫') -or
-        [IO.File]::ReadAllText("$tools/codex.dir") -eq [IO.File]::ReadAllText("$tools/agy.dir") -or
         [IO.File]::ReadAllText("$tools/codex.txt").Contains('比较导航') -or
         ![IO.File]::ReadAllText("$tools/agy.txt").Contains('比较导航')) { throw "并行分工或隔离异常 $r" }
-    Write-Host '通过  独立分工同时运行，工作目录和任务说明分开'
+    Write-Host '通过  独立分工同时运行，任务说明分开'
+    foreach ($who in 'codex','agy') {
+        if ([IO.File]::ReadAllText("$tools/$who.dir") -ne $project) { throw "没有在项目目录启动 $who" }
+    }
+    $left = @(Get-ChildItem -LiteralPath $project -Recurse -Force).Name
+    if ($r.project -ne $project -or ($left -join ',') -ne '订单.txt') { throw "结果没写明项目目录，或项目里多出了文件 $left" }
+    Write-Host '通过  两家都在项目目录启动，结果写明目录，项目里没有多出文件'
+
+    # 单靠 --mode plan 和 --sandbox，agy 仍能写文件。除了禁写文件，不许再加别的限制。
+    $sent = Get-SentArgs agy
+    $at = [array]::IndexOf($sent, '--settings')
+    if ($at -lt 0 -or (($sent[$at+1] | ConvertFrom-Json).permissions.deny -join ',') -ne 'write_file(*)') { throw "agy 应只禁写文件，不禁 MCP 和命令。实际参数 $sent" }
+    $sent = Get-SentArgs codex
+    $at = [array]::IndexOf($sent, '--sandbox')
+    if ($at -lt 0 -or $sent[$at+1] -ne 'read-only') { throw "codex 缺少只读沙箱。实际参数 $sent" }
+    Write-Host '通过  agy 只禁写文件，不禁 MCP 和命令，codex 仍是只读沙箱'
+
+    $here = [IO.Directory]::CreateDirectory((Join-Path $Lab '当前 目录')).FullName
+    Push-Location -LiteralPath $here
+    try {
+        $r = Invoke-Sample @{lead='claude'; mode='interrogate'; brief='没填项目目录'}
+        [IO.File]::WriteAllText($previewFile, (@{lead='claude'; mode='interrogate'; brief='核对目录'; project='../示例 项目'} | ConvertTo-Json))
+        $preview = (& $Runner -Plan $previewFile -Preview) | ConvertFrom-Json
+    } finally { Pop-Location }
+    if ($r.project -ne $here -or [IO.File]::ReadAllText("$tools/codex.dir") -ne $here) { throw '没填项目目录时应在当前目录启动' }
+    if ($preview.project -ne $project) { throw "预览没写明实际项目目录 $($preview.project)" }
+    Write-Host '通过  没填项目目录就用当前目录，预览写明实际目录'
+
+    $paneEnv = 'PEBREL_PANE_ID','NEBULA_PANE_ID','PEBREL_NOTIFY_PIPE','NEBULA_REMOTE_HOOK_TOKEN','LJS_TEST_KEEP'
+    foreach ($name in $paneEnv) { Set-Item "Env:$name" '42' }
+    try { $r = Invoke-Sample @{lead='agy'; mode='interrogate'; brief='窗格身份'; workers=@('claude','codex')} }
+    finally { foreach ($name in $paneEnv) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } }
+    foreach ($cli in 'claude','codex') {
+        if ([IO.File]::ReadAllText("$tools/$cli.env") -cne 'LJS_TEST_KEEP') { throw "后台助手继承了终端窗格身份 $cli" }
+    }
+    Write-Host '通过  后台助手不继承终端窗格身份，其他环境变量照常传递'
 
     $r = Invoke-Sample @{lead='dsh'; mode='arena'; brief='同题比较'; workers=@('claude','codex'); judge='agy'; criteria='核对点击次数'}
     $judge = [IO.File]::ReadAllText("$tools/agy.txt")
@@ -120,6 +162,10 @@ try {
     if ($r.results[0].status -ne 'PASS' -or $r.results[0].toolFailures -ne 1) { throw '未保留工具拒绝次数' }
     $r = Invoke-Sample @{lead='codex'; mode='interrogate'; brief='客户端失败'} 2
     if ($r.results[0].status -ne 'BLOCKED') { throw '客户端失败后不应使用答复' }
+    $file = Join-Path $tools '时间.json'
+    [IO.File]::WriteAllText($file, (@{lead='dsh'; mode='interrogate'; workers=@('codex','claude','agy'); brief='证据只有时间'} | ConvertTo-Json))
+    $raw = & $Runner -Plan $file
+    if ($LASTEXITCODE -or [regex]::Matches($raw, '2026-12-22T02:14:26\.000Z').Count -ne 3) { throw "像时间的证据被改掉或判成无效 $raw" }
     Write-Host '通过  三种客户端的说明文字、可选组件告警和已补证的工具错误不会误拦报告'
 
     $r = Invoke-Sample @{lead='claude'; mode='interrogate'; brief='缺终态'} 2
@@ -179,14 +225,16 @@ try {
         @{lead='codex'; mode='arena'; brief='评委重复'; workers=@('agy','claude'); judge='agy'; criteria='测试'},
         @{lead='claude'; mode='interrogate'; brief='无关助手'; workers=@('agy'); codeWorkers=@('codex')},
         @{lead='claude'; mode='interrogate'; brief='分工格式'; workers=@('codex'); codeWorkers='codex'},
+        @{lead='claude'; mode='interrogate'; brief='项目目录写错'; project=(Join-Path $Lab '没有这个目录')},
+        @{lead='claude'; mode='interrogate'; brief='项目目录填成文件'; project="$project/订单.txt"},
         @{lead='claude'; mode='interrogate'; brief='循环派单'}
     )) {
         if ($bad.brief -eq '循环派单') { $env:LJS_COLLAB_WORKER = 'codex' }
         $rejected=$false
-        try { $null=Invoke-Sample $bad } catch { $rejected=($_.Exception.Message -match '自身|评委|再次派单|codeWorkers') }
+        try { $null=Invoke-Sample $bad } catch { $rejected=($_.Exception.Message -match '自身|评委|再次派单|codeWorkers|项目目录不存在') }
         if (!$rejected) { throw "没有拦住 $($bad.brief)" }
     }
-    Write-Host '通过  拦截自调用、评委兼任选手与递归派单'
+    Write-Host '通过  拦截自调用、评委兼任选手、项目目录不存在与递归派单'
 } finally {
     $env:PATH = $pathBefore
     $env:LJS_COLLAB_WORKER = $workerBefore

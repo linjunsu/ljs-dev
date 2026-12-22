@@ -18,7 +18,7 @@ $reviewFiles = @(
 )
 $names = @(
     '.gitattributes', '.gitignore', 'README.md', 'install.ps1', '打包.ps1',
-    '个人偏好.md', '接入与来源.md', '协作.ps1', '测试/验收.ps1', '测试/协作.ps1', '测试/界面验收.mjs', '测试/开发入口.ps1', '工程约束/任务提醒.cjs',
+    '个人偏好.md', '接入与来源.md', '协作公共.ps1', '协作.ps1', '讨论.ps1', '旁听.ps1', '测试/验收.ps1', '测试/协作.ps1', '测试/讨论.ps1', '测试/旁听.ps1', '测试/界面验收.mjs', '测试/开发入口.ps1', '工程约束/任务提醒.cjs',
     'skills/ljs-design/scripts/page-checks.mjs', 'skills/ljs-verify/scripts/check-transitions.mjs', '测试/状态遍历.mjs',
     '工程约束/开发规范.md', '工程约束/commit-msg', '工程约束/pre-push', '工程约束/示例/eslint.config.mjs',
     '手册/Git操作.md', '手册/工具与页面.md', '手册/HTML页面视觉规范.md', '手册/并行计算图解.html'

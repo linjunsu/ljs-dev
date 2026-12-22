@@ -3,6 +3,8 @@ param([string]$EslintCli, [string]$PlaywrightRoot)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+# git 钩子按 UTF-8 输出中文，不设的话能否读对要看前面的程序有没有碰巧改过终端编码。
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($EslintCli) { $EslintCli = (Resolve-Path -LiteralPath $EslintCli).Path }
 if ($PlaywrightRoot) { $PlaywrightRoot = (Resolve-Path -LiteralPath $PlaywrightRoot).Path }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -140,8 +142,12 @@ try {
     Write-Host '通过  四个入口、三个技能目录、手册和重复安装'
 
     $runner = "$profileDir/.ljs-dev/协作.ps1"
-    if ([IO.File]::ReadAllText($runner) -cne [IO.File]::ReadAllText("$repo/协作.ps1")) { throw '协作程序未完整安装' }
+    foreach ($name in '协作公共.ps1','协作.ps1','讨论.ps1','旁听.ps1') {
+        if ([IO.File]::ReadAllText("$profileDir/.ljs-dev/$name") -cne [IO.File]::ReadAllText("$repo/$name")) { throw "协作程序未完整安装 $name" }
+    }
     & "$bundle/测试/协作.ps1" -Lab $lab -Runner $runner
+    & "$bundle/测试/讨论.ps1" -Lab $lab -Runner "$profileDir/.ljs-dev/讨论.ps1"
+    & "$bundle/测试/旁听.ps1" -Lab $lab -Runner "$profileDir/.ljs-dev/旁听.ps1"
 
     $manuals = "$profileDir/.ljs-dev/手册"
     $visual = [IO.File]::ReadAllText("$manuals/HTML页面视觉规范.md")
@@ -163,6 +169,18 @@ try {
     $file = "$existing/.claude/CLAUDE.md"
     [IO.File]::AppendAllText($file, "`r`n后来补充的内容")
     if (& $install -Destination $existing -Check) { throw '原文变化不应引起重复追加' }
+    # 编辑器把整份换成 Windows 换行，不算冲突，也不该再改动。撤回后只剩用户自己的内容。
+    $windows = Join-Path $lab '换行'
+    & $install -Destination $windows
+    $codex = "$windows/.codex/AGENTS.md"
+    [IO.File]::WriteAllText($codex, "我的规则`r`n" + ([IO.File]::ReadAllText($codex) -replace '\r?\n', "`r`n"))
+    & $install -Destination $windows
+    if (& $install -Destination $windows -Check) { throw '换成 Windows 换行后反复改动' }
+    if ([IO.File]::ReadAllText($codex) -match '(?<!\r)\n') { throw '写回时混进了另一种换行' }
+    & $install -Destination $windows -Remove
+    if ([IO.File]::ReadAllText($codex) -cne "我的规则`r`n") { throw '换行变过之后撤回不干净' }
+    Write-Host '通过  全局说明被换成 Windows 换行后照常更新和撤回'
+
     $edited = "$existing/.agents/skills/ljs-perf/SKILL.md"
     $before = [IO.File]::ReadAllText($edited)
     [IO.File]::AppendAllText($edited, '手动改过')
@@ -189,7 +207,9 @@ try {
             if (Test-Path -LiteralPath "$existing/$folder/$tool") { throw "撤回后有技能工具残留 $folder/$tool" }
         }
     }
-    if (Test-Path -LiteralPath "$existing/.ljs-dev/协作.ps1") { throw '撤回后有协作程序残留' }
+    foreach ($name in '协作公共.ps1','协作.ps1','讨论.ps1','旁听.ps1') {
+        if (Test-Path -LiteralPath "$existing/.ljs-dev/$name") { throw "撤回后有协作程序残留 $name" }
+    }
     if (Test-Path -LiteralPath "$existing/.ljs-dev/手册/并行计算图解.html") { throw '撤回后有图解残留' }
     Write-Host '通过  冲突不覆盖，撤回保留个人改动和编码'
 
